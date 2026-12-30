@@ -19,7 +19,7 @@ public sealed class UserRepository : IUserRepository
     public async Task<User?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT Id, Email, PasswordHash, Role, CreatedAt
+            SELECT Id, Email, PasswordHash, Role, FailedLoginAttempts, LockoutUntil, TokenVersion, CreatedAt
             FROM Users
             WHERE Id = @Id;
             """;
@@ -32,7 +32,7 @@ public sealed class UserRepository : IUserRepository
     public async Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT Id, Email, PasswordHash, Role, CreatedAt
+            SELECT Id, Email, PasswordHash, Role, FailedLoginAttempts, LockoutUntil, TokenVersion, CreatedAt
             FROM Users
             WHERE LOWER(Email) = LOWER(@Email)
             LIMIT 1;
@@ -84,26 +84,161 @@ public sealed class UserRepository : IUserRepository
         }
     }
 
-    public async Task<bool> AnonymizeAsync(
+    public async Task RecordFailedLoginAsync(
         Guid userId,
-        string anonymizedEmail,
-        string unusablePasswordHash,
+        int maxAttempts,
+        TimeSpan lockoutDuration,
+        DateTimeOffset nowUtc,
         CancellationToken cancellationToken = default)
     {
         const string sql = """
             UPDATE Users
-            SET Email = @Email,
-                PasswordHash = @PasswordHash,
-                Role = @Role
+            SET FailedLoginAttempts = FailedLoginAttempts + 1,
+                LockoutUntil = CASE
+                    WHEN FailedLoginAttempts + 1 >= @MaxAttempts THEN @LockoutUntil
+                    ELSE LockoutUntil
+                END
             WHERE Id = @Id;
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        var affected = await connection.ExecuteAsync(new CommandDefinition(
+        await connection.ExecuteAsync(new CommandDefinition(
             sql,
-            new { Id = userId, Email = anonymizedEmail, PasswordHash = unusablePasswordHash, Role = Roles.Shopper },
+            new
+            {
+                Id = userId,
+                MaxAttempts = maxAttempts,
+                LockoutUntil = nowUtc.Add(lockoutDuration).ToUniversalTime()
+            },
             cancellationToken: cancellationToken));
+    }
 
-        return affected == 1;
+    public async Task ResetFailedLoginsAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            UPDATE Users
+            SET FailedLoginAttempts = 0,
+                LockoutUntil = NULL
+            WHERE Id = @Id;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await connection.ExecuteAsync(new CommandDefinition(
+            sql, new { Id = userId }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<int> IncrementTokenVersionAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            UPDATE Users
+            SET TokenVersion = TokenVersion + 1
+            WHERE Id = @Id
+            RETURNING TokenVersion;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+            sql, new { Id = userId }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<int> UpdatePasswordAndRevokeSessionsAsync(
+        Guid userId,
+        string newPasswordHash,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            const string updateUserSql = """
+                UPDATE Users
+                SET PasswordHash = @PasswordHash,
+                    FailedLoginAttempts = 0,
+                    LockoutUntil = NULL,
+                    TokenVersion = TokenVersion + 1
+                WHERE Id = @Id
+                RETURNING TokenVersion;
+                """;
+
+            var newVersion = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+                updateUserSql,
+                new { Id = userId, PasswordHash = newPasswordHash },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE RefreshTokens SET RevokedAt = @Now WHERE UserId = @Id AND RevokedAt IS NULL;",
+                new { Id = userId, Now = nowUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            await transaction.CommitAsync(cancellationToken);
+            return newVersion;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    public async Task<int?> AnonymizeAsync(
+        Guid userId,
+        string anonymizedEmail,
+        string unusablePasswordHash,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            const string sql = """
+                UPDATE Users
+                SET Email = @Email,
+                    PasswordHash = @PasswordHash,
+                    Role = @Role,
+                    FailedLoginAttempts = 0,
+                    LockoutUntil = NULL,
+                    TokenVersion = TokenVersion + 1
+                WHERE Id = @Id
+                RETURNING TokenVersion;
+                """;
+
+            var newVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+                sql,
+                new { Id = userId, Email = anonymizedEmail, PasswordHash = unusablePasswordHash, Role = Roles.Shopper },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            if (newVersion is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return null;
+            }
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE RefreshTokens SET RevokedAt = @Now WHERE UserId = @Id AND RevokedAt IS NULL;",
+                new { Id = userId, Now = nowUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE PasswordResetTokens SET UsedAt = @Now WHERE UserId = @Id AND UsedAt IS NULL;",
+                new { Id = userId, Now = nowUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            await transaction.CommitAsync(cancellationToken);
+            return newVersion;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
     }
 }

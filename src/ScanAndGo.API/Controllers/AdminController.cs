@@ -15,10 +15,12 @@ namespace ScanAndGo.API.Controllers;
 public sealed class AdminController : ControllerBase
 {
     private readonly IAdminService _adminService;
+    private readonly IPaymentService _paymentService;
 
-    public AdminController(IAdminService adminService)
+    public AdminController(IAdminService adminService, IPaymentService paymentService)
     {
         _adminService = adminService;
+        _paymentService = paymentService;
     }
 
     [HttpGet("orders")]
@@ -46,6 +48,20 @@ public sealed class AdminController : ControllerBase
         var adminUserId = GetUserIdFromToken();
         await _adminService.CancelOrderAsync(id, adminUserId, cancellationToken);
         return NoContent();
+    }
+
+    [HttpPost("orders/{id:guid}/refund")]
+    [ProducesResponseType<RefundOrderResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<RefundOrderResult>> RefundOrder(
+        Guid id,
+        [FromBody] RefundOrderRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var adminUserId = GetUserIdFromToken();
+        var result = await _paymentService.RefundOrderAsync(id, request, adminUserId, cancellationToken);
+        return Ok(result);
     }
 
     [HttpGet("audit-logs")]

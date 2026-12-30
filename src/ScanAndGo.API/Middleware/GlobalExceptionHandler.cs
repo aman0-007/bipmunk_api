@@ -28,6 +28,7 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             UnauthorizedException ex => (StatusCodes.Status401Unauthorized, "Unauthorized", ex.Message),
             NotFoundException ex => (StatusCodes.Status404NotFound, "Not Found", ex.Message),
             ConflictException ex => (StatusCodes.Status409Conflict, "Conflict", ex.Message),
+            LockedException ex => (StatusCodes.Status423Locked, "Account Locked", ex.Message),
             OperationCanceledException => (499, "Request Cancelled", "The request was cancelled by the client."),
             _ => (
                 StatusCodes.Status500InternalServerError,

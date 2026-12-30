@@ -1,12 +1,18 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using ScanAndGo.Application.Interfaces;
+using ScanAndGo.Infrastructure.BackgroundJobs;
 using ScanAndGo.Infrastructure.Caching;
 using ScanAndGo.Infrastructure.Data;
+using ScanAndGo.Infrastructure.Notifications;
 using ScanAndGo.Infrastructure.Observability;
+using ScanAndGo.Infrastructure.Payments;
 using ScanAndGo.Infrastructure.Pricing;
+using ScanAndGo.Infrastructure.RateLimiting;
 using ScanAndGo.Infrastructure.Repositories;
 using ScanAndGo.Infrastructure.Security;
+using StackExchange.Redis;
 
 namespace ScanAndGo.Infrastructure;
 
@@ -24,11 +30,20 @@ public static class DependencyInjection
                 options.Configuration = redisConnection;
                 options.InstanceName = "scanandgo:";
             });
+            services.AddSingleton<IConnectionMultiplexer>(_ =>
+            {
+                var configOptions = ConfigurationOptions.Parse(redisConnection);
+                configOptions.AbortOnConnectFail = false;
+                return ConnectionMultiplexer.Connect(configOptions);
+            });
             services.AddSingleton<IProductCache, RedisProductCache>();
+            services.AddSingleton<ISessionRevocationStore, RedisSessionRevocationStore>();
+            services.AddSingleton<IRedisRateLimitStore, RedisRateLimitStore>();
         }
         else
         {
             services.AddSingleton<IProductCache, MemoryProductCache>();
+            services.AddSingleton<ISessionRevocationStore, MemorySessionRevocationStore>();
         }
 
         services.AddOptions<JwtOptions>()
@@ -51,22 +66,45 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<OrderExpiryOptions>()
+            .Bind(configuration.GetSection(OrderExpiryOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<IPaymentSettings>(sp =>
+        {
+            var opts = sp.GetRequiredService<IOptions<PaymentOptions>>().Value;
+            return new PaymentSettingsAdapter(opts);
+        });
+
         services.AddSingleton<DbConnectionFactory>();
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddSingleton<ITokenService, JwtTokenService>();
+        services.AddSingleton<IPaymentGatewayClient, DummyPaymentGatewayClient>();
         services.AddSingleton<IPaymentWebhookVerifier, HmacPaymentWebhookVerifier>();
         services.AddSingleton<IExitPassTokenService, HmacExitPassTokenService>();
         services.AddSingleton<IPricingPolicy, ConfiguredPricingPolicy>();
+        services.AddSingleton<IEmailSender, LoggingEmailSender>();
         services.AddSingleton<IAppMetrics, ScanAndGoMetrics>();
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+        services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+        services.AddScoped<IPasswordResetTokenRepository, PasswordResetTokenRepository>();
+
+        services.AddHostedService<ExpiredOrderCleanupService>();
 
         services.AddTransient<DatabaseMigration>();
         services.AddTransient<DatabaseSeeder>();
 
         return services;
+    }
+
+    private sealed class PaymentSettingsAdapter(PaymentOptions options) : IPaymentSettings
+    {
+        public string WebhookSecret => options.WebhookSecret;
+        public bool EnableDummySimulator => options.EnableDummySimulator;
     }
 }

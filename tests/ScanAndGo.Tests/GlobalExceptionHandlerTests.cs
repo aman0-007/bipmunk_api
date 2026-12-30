@@ -27,7 +27,8 @@ public sealed class GlobalExceptionHandlerTests
             (new ValidationException("bad input"), StatusCodes.Status400BadRequest),
             (new UnauthorizedException("denied"), StatusCodes.Status401Unauthorized),
             (new NotFoundException("missing"), StatusCodes.Status404NotFound),
-            (new ConflictException("conflict"), StatusCodes.Status409Conflict)
+            (new ConflictException("conflict"), StatusCodes.Status409Conflict),
+            (new LockedException("locked"), StatusCodes.Status423Locked)
         };
 
         var handler = new GlobalExceptionHandler(

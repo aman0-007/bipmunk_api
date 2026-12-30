@@ -8,9 +8,28 @@ public interface IUserRepository
     Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default);
     Task<bool> ExistsByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default);
     Task<Guid?> TryCreateAsync(User user, CancellationToken cancellationToken = default);
-    Task<bool> AnonymizeAsync(
+
+    Task RecordFailedLoginAsync(
+        Guid userId,
+        int maxAttempts,
+        TimeSpan lockoutDuration,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default);
+
+    Task ResetFailedLoginsAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    Task<int> IncrementTokenVersionAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    Task<int> UpdatePasswordAndRevokeSessionsAsync(
+        Guid userId,
+        string newPasswordHash,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default);
+
+    Task<int?> AnonymizeAsync(
         Guid userId,
         string anonymizedEmail,
         string unusablePasswordHash,
+        DateTimeOffset nowUtc,
         CancellationToken cancellationToken = default);
 }

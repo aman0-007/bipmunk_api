@@ -15,4 +15,16 @@ public interface IPaymentService
         string? timestampHeader,
         string? signatureHeader,
         CancellationToken cancellationToken = default);
+
+    Task<RefundOrderResult> RefundOrderAsync(
+        Guid orderId,
+        RefundOrderRequest? request,
+        Guid adminUserId,
+        CancellationToken cancellationToken = default);
+
+    Task<PaymentWebhookResult> SimulateDummyPaymentAsync(
+        SimulatePaymentRequest? request,
+        Guid userId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default);
 }

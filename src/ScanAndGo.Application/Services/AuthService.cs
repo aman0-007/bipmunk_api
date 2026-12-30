@@ -5,6 +5,7 @@ using ScanAndGo.Application.DTOs;
 using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Application.Interfaces.Services;
+using ScanAndGo.Application.Security;
 using ScanAndGo.Domain.Constants;
 using ScanAndGo.Domain.Entities;
 
@@ -15,12 +16,23 @@ public sealed class AuthService : IAuthService
     private const int MinPasswordLength = 8;
     private const int MaxPasswordUtf8Bytes = 72;
     private const int MaxEmailLength = 255;
+    private const int MaxFailedAttempts = 5;
+    private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
+    private static readonly TimeSpan PasswordResetLifetime = TimeSpan.FromMinutes(30);
+
     private const string GenericRegistrationMessage =
         "If the email is eligible, the account has been registered.";
+    private const string GenericForgotPasswordMessage =
+        "If an account exists for that email, password reset instructions have been sent.";
 
     private readonly IUserRepository _userRepository;
+    private readonly IRefreshTokenRepository _refreshTokenRepository;
+    private readonly IPasswordResetTokenRepository _passwordResetTokenRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly ITokenService _tokenService;
+    private readonly IEmailSender _emailSender;
+    private readonly ISessionRevocationStore _sessionRevocationStore;
     private readonly IAuditLogRepository _auditLogRepository;
     private readonly ICorrelationIdAccessor _correlationIdAccessor;
     private readonly IAppMetrics _metrics;
@@ -28,16 +40,24 @@ public sealed class AuthService : IAuthService
 
     public AuthService(
         IUserRepository userRepository,
+        IRefreshTokenRepository refreshTokenRepository,
+        IPasswordResetTokenRepository passwordResetTokenRepository,
         IPasswordHasher passwordHasher,
         ITokenService tokenService,
+        IEmailSender emailSender,
+        ISessionRevocationStore sessionRevocationStore,
         IAuditLogRepository auditLogRepository,
         ICorrelationIdAccessor correlationIdAccessor,
         IAppMetrics metrics,
         ILogger<AuthService> logger)
     {
         _userRepository = userRepository;
+        _refreshTokenRepository = refreshTokenRepository;
+        _passwordResetTokenRepository = passwordResetTokenRepository;
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
+        _emailSender = emailSender;
+        _sessionRevocationStore = sessionRevocationStore;
         _auditLogRepository = auditLogRepository;
         _correlationIdAccessor = correlationIdAccessor;
         _metrics = metrics;
@@ -87,7 +107,6 @@ public sealed class AuthService : IAuthService
             new { Role = Roles.Shopper },
             _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
 
-        _logger.LogInformation("New shopper account registered with UserId {UserId}.", createdId.Value);
         return new RegisterResponseDto(GenericRegistrationMessage);
     }
 
@@ -102,6 +121,7 @@ public sealed class AuthService : IAuthService
 
         var normalizedEmail = NormalizeAndValidateEmail(request.Email);
         ValidatePassword(request.Password, requireMinimumLength: false);
+        var now = DateTimeOffset.UtcNow;
 
         var user = await _userRepository.GetByEmailAsync(normalizedEmail, cancellationToken);
         if (user is null)
@@ -115,12 +135,25 @@ public sealed class AuthService : IAuthService
                 null,
                 new { Reason = "unknown_account" },
                 _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
-            _logger.LogWarning("Failed login attempt for unknown account.");
             throw new UnauthorizedException("Invalid email or password.");
+        }
+
+        if (user.LockoutUntil is not null && user.LockoutUntil > now)
+        {
+            _metrics.RecordAuthFailure();
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                user.Id,
+                "auth.login_locked",
+                "User",
+                user.Id.ToString(),
+                new { LockoutUntil = user.LockoutUntil },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+            throw new LockedException("Account is temporarily locked due to too many failed login attempts.");
         }
 
         if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
         {
+            await _userRepository.RecordFailedLoginAsync(user.Id, MaxFailedAttempts, LockoutDuration, now, cancellationToken);
             _metrics.RecordAuthFailure();
             await _auditLogRepository.AppendAsync(new AuditLogEntry(
                 user.Id,
@@ -129,9 +162,25 @@ public sealed class AuthService : IAuthService
                 user.Id.ToString(),
                 new { Reason = "invalid_password" },
                 _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
-            _logger.LogWarning("Failed login attempt for UserId {UserId}.", user.Id);
             throw new UnauthorizedException("Invalid email or password.");
         }
+
+        if (user.FailedLoginAttempts > 0 || user.LockoutUntil is not null)
+        {
+            await _userRepository.ResetFailedLoginsAsync(user.Id, cancellationToken);
+        }
+
+        await _sessionRevocationStore.SetTokenVersionAsync(user.Id, user.TokenVersion, cancellationToken);
+
+        var rawRefreshToken = OpaqueTokenHelper.GenerateToken();
+        var refreshExpiresAt = now.Add(RefreshTokenLifetime);
+        await _refreshTokenRepository.CreateAsync(new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = OpaqueTokenHelper.ComputeSha256Hex(rawRefreshToken),
+            FamilyId = Guid.NewGuid(),
+            ExpiresAt = refreshExpiresAt
+        }, cancellationToken);
 
         var tokenResult = _tokenService.GenerateToken(user);
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
@@ -141,8 +190,216 @@ public sealed class AuthService : IAuthService
             user.Id.ToString(),
             CorrelationId: _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
 
-        _logger.LogInformation("UserId {UserId} authenticated successfully.", user.Id);
-        return new AuthResponseDto(tokenResult.Token, "Bearer", tokenResult.ExpiresInSeconds);
+        return new AuthResponseDto(
+            tokenResult.Token,
+            "Bearer",
+            tokenResult.ExpiresInSeconds,
+            rawRefreshToken,
+            refreshExpiresAt);
+    }
+
+    public async Task<AuthResponseDto> RefreshAsync(
+        RefreshTokenRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.RefreshToken))
+        {
+            throw new ValidationException("Refresh token is required.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var currentHash = OpaqueTokenHelper.ComputeSha256Hex(request.RefreshToken.Trim());
+        var newRawRefreshToken = OpaqueTokenHelper.GenerateToken();
+        var newHash = OpaqueTokenHelper.ComputeSha256Hex(newRawRefreshToken);
+        var newExpiresAt = now.Add(RefreshTokenLifetime);
+
+        var rotation = await _refreshTokenRepository.RotateAsync(
+            currentHash, newHash, newExpiresAt, now, cancellationToken);
+
+        if (!rotation.Found)
+        {
+            throw new UnauthorizedException("Invalid refresh token.");
+        }
+
+        if (rotation.ReuseDetected)
+        {
+            _metrics.RecordAuthFailure();
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                rotation.UserId,
+                "auth.refresh_reuse_detected",
+                "User",
+                rotation.UserId.ToString(),
+                new { rotation.FamilyId },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+            throw new UnauthorizedException("Refresh token reuse detected. Please log in again.");
+        }
+
+        if (rotation.Expired)
+        {
+            throw new UnauthorizedException("Refresh token has expired.");
+        }
+
+        var user = await _userRepository.GetByIdAsync(rotation.UserId, cancellationToken);
+        if (user is null)
+        {
+            throw new UnauthorizedException("Invalid refresh token.");
+        }
+
+        await _sessionRevocationStore.SetTokenVersionAsync(user.Id, user.TokenVersion, cancellationToken);
+        var tokenResult = _tokenService.GenerateToken(user);
+
+        return new AuthResponseDto(
+            tokenResult.Token,
+            "Bearer",
+            tokenResult.ExpiresInSeconds,
+            newRawRefreshToken,
+            newExpiresAt);
+    }
+
+    public async Task LogoutAsync(LogoutRequest? request, CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.RefreshToken))
+        {
+            throw new ValidationException("Refresh token is required.");
+        }
+
+        var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(request.RefreshToken.Trim());
+        await _refreshTokenRepository.RevokeByHashAsync(tokenHash, DateTimeOffset.UtcNow, cancellationToken);
+    }
+
+    public async Task LogoutAllAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        await _refreshTokenRepository.RevokeAllForUserAsync(userId, now, cancellationToken);
+        var newVersion = await _userRepository.IncrementTokenVersionAsync(userId, cancellationToken);
+        await _sessionRevocationStore.SetTokenVersionAsync(userId, newVersion, cancellationToken);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            userId,
+            "auth.logout_all",
+            "User",
+            userId.ToString(),
+            new { NewTokenVersion = newVersion },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+    }
+
+    public async Task<ForgotPasswordResponseDto> ForgotPasswordAsync(
+        ForgotPasswordRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null)
+        {
+            throw new ValidationException("Email is required.");
+        }
+
+        var normalizedEmail = NormalizeAndValidateEmail(request.Email);
+        var user = await _userRepository.GetByEmailAsync(normalizedEmail, cancellationToken);
+        if (user is not null)
+        {
+            var rawToken = OpaqueTokenHelper.GenerateToken();
+            var expiresAt = DateTimeOffset.UtcNow.Add(PasswordResetLifetime);
+            await _passwordResetTokenRepository.CreateAsync(
+                user.Id,
+                OpaqueTokenHelper.ComputeSha256Hex(rawToken),
+                expiresAt,
+                cancellationToken);
+
+            await _emailSender.SendPasswordResetAsync(user.Email, rawToken, expiresAt, cancellationToken);
+
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                user.Id,
+                "auth.password_reset_requested",
+                "User",
+                user.Id.ToString(),
+                CorrelationId: _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+        }
+
+        return new ForgotPasswordResponseDto(GenericForgotPasswordMessage);
+    }
+
+    public async Task ResetPasswordAsync(ResetPasswordRequest? request, CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Token))
+        {
+            throw new ValidationException("Reset token is required.");
+        }
+
+        ValidatePassword(request.NewPassword, requireMinimumLength: true);
+
+        var newHash = _passwordHasher.Hash(request.NewPassword);
+        var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(request.Token.Trim());
+        var result = await _passwordResetTokenRepository.ConsumeAndResetPasswordAsync(
+            tokenHash, newHash, DateTimeOffset.UtcNow, cancellationToken);
+
+        if (!result.Succeeded)
+        {
+            throw new UnauthorizedException("Invalid or expired password reset token.");
+        }
+
+        await _sessionRevocationStore.SetTokenVersionAsync(result.UserId, result.NewTokenVersion, cancellationToken);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            result.UserId,
+            "auth.password_reset_completed",
+            "User",
+            result.UserId.ToString(),
+            new { SessionsRevoked = true },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+    }
+
+    public async Task ChangePasswordAsync(
+        Guid userId,
+        ChangePasswordRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
+        if (request is null)
+        {
+            throw new ValidationException("Password change request is required.");
+        }
+
+        ValidatePassword(request.CurrentPassword, requireMinimumLength: false);
+        ValidatePassword(request.NewPassword, requireMinimumLength: true);
+
+        if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+        {
+            throw new ValidationException("New password must differ from the current password.");
+        }
+
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
+        if (user is null)
+        {
+            throw new NotFoundException("User account was not found.");
+        }
+
+        if (!_passwordHasher.Verify(request.CurrentPassword, user.PasswordHash))
+        {
+            _metrics.RecordAuthFailure();
+            throw new UnauthorizedException("Current password is incorrect.");
+        }
+
+        var newHash = _passwordHasher.Hash(request.NewPassword);
+        var newVersion = await _userRepository.UpdatePasswordAndRevokeSessionsAsync(
+            userId, newHash, DateTimeOffset.UtcNow, cancellationToken);
+
+        await _sessionRevocationStore.SetTokenVersionAsync(userId, newVersion, cancellationToken);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            userId,
+            "auth.password_changed",
+            "User",
+            userId.ToString(),
+            new { SessionsRevoked = true },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
     }
 
     private static string NormalizeAndValidateEmail(string? email)

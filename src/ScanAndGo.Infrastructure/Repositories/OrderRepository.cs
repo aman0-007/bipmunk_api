@@ -13,6 +13,14 @@ public sealed class OrderRepository : IOrderRepository
 {
     private const decimal MaxMonetaryAmount = 9_999_999_999_999_999.99m;
 
+    private const string OrderSelectColumns = """
+        o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
+        o.TotalAmount, o.Status, o.PaymentReference, o.PaymentProvider, o.ProviderPaymentId,
+        o.RefundReference, o.PaidAt, o.RefundedAt, o.ExitedAt, o.CreatedAt,
+        oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
+        p.Name AS ProductName
+        """;
+
     private readonly DbConnectionFactory _connectionFactory;
     private readonly IProductCache _productCache;
     private readonly ILogger<OrderRepository> _logger;
@@ -252,12 +260,8 @@ public sealed class OrderRepository : IOrderRepository
         bool isAdmin,
         CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            SELECT
-                o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
-                o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.ExitedAt, o.CreatedAt,
-                oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
-                p.Name AS ProductName
+        var sql = $"""
+            SELECT {OrderSelectColumns}
             FROM Orders o
             LEFT JOIN OrderItems oi ON o.Id = oi.OrderId
             LEFT JOIN Products p ON oi.ProductId = p.Id
@@ -271,6 +275,33 @@ public sealed class OrderRepository : IOrderRepository
             connection,
             sql,
             new { OrderId = orderId, UserId = userId, IsAdmin = isAdmin },
+            transaction: null,
+            cancellationToken);
+
+        return orders.FirstOrDefault();
+    }
+
+    public async Task<OrderResponseDto?> GetByPaymentReferenceAsync(
+        string paymentReference,
+        Guid userId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default)
+    {
+        var sql = $"""
+            SELECT {OrderSelectColumns}
+            FROM Orders o
+            LEFT JOIN OrderItems oi ON o.Id = oi.OrderId
+            LEFT JOIN Products p ON oi.ProductId = p.Id
+            WHERE o.PaymentReference = @PaymentReference
+              AND (@IsAdmin = TRUE OR o.UserId = @UserId)
+            ORDER BY oi.Id ASC;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        var orders = await QueryOrdersWithItemsAsync(
+            connection,
+            sql,
+            new { PaymentReference = paymentReference, UserId = userId, IsAdmin = isAdmin },
             transaction: null,
             cancellationToken);
 
@@ -321,12 +352,8 @@ public sealed class OrderRepository : IOrderRepository
             ORDER BY CreatedAt DESC, Id DESC
             LIMIT @Limit OFFSET @Offset;
             """;
-        const string detailsSql = """
-            SELECT
-                o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
-                o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.ExitedAt, o.CreatedAt,
-                oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
-                p.Name AS ProductName
+        var detailsSql = $"""
+            SELECT {OrderSelectColumns}
             FROM Orders o
             LEFT JOIN OrderItems oi ON o.Id = oi.OrderId
             LEFT JOIN Products p ON oi.ProductId = p.Id
@@ -370,15 +397,19 @@ public sealed class OrderRepository : IOrderRepository
         Guid userId,
         bool isAdmin,
         string candidatePaymentReference,
+        string provider,
+        string providerPaymentId,
         string currency,
         CancellationToken cancellationToken = default)
     {
         const string sql = """
             UPDATE Orders
-            SET PaymentReference = COALESCE(PaymentReference, @CandidateRef)
+            SET PaymentReference = COALESCE(PaymentReference, @CandidateRef),
+                PaymentProvider = COALESCE(PaymentProvider, @Provider),
+                ProviderPaymentId = COALESCE(ProviderPaymentId, @ProviderPaymentId)
             WHERE Id = @OrderId
               AND (@IsAdmin = TRUE OR UserId = @UserId)
-            RETURNING Id, PaymentReference, TotalAmount, Status;
+            RETURNING Id, PaymentReference, PaymentProvider, ProviderPaymentId, TotalAmount, Status;
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -390,19 +421,38 @@ public sealed class OrderRepository : IOrderRepository
                     OrderId = orderId,
                     UserId = userId,
                     IsAdmin = isAdmin,
-                    CandidateRef = candidatePaymentReference
+                    CandidateRef = candidatePaymentReference,
+                    Provider = provider,
+                    ProviderPaymentId = providerPaymentId
                 },
                 cancellationToken: cancellationToken));
 
-        return row is null
-            ? null
-            : new PaymentIntentDto(row.Id, row.PaymentReference, row.TotalAmount, currency, row.Status);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var minorUnits = (long)Math.Round(row.TotalAmount * 100m, 0, MidpointRounding.AwayFromZero);
+        return new PaymentIntentDto(
+            row.Id,
+            row.PaymentReference,
+            row.PaymentProvider ?? provider,
+            row.ProviderPaymentId ?? providerPaymentId,
+            string.Empty,
+            string.Empty,
+            row.TotalAmount,
+            minorUnits,
+            currency,
+            row.Status);
     }
 
     public async Task<PaymentTransitionResult> CompleteOrderPaymentAsync(
         string paymentReference,
         decimal paidAmount,
         DateTimeOffset paidAtUtc,
+        string? webhookEventId = null,
+        string? provider = null,
+        string? providerPaymentId = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -410,6 +460,25 @@ public sealed class OrderRepository : IOrderRepository
 
         try
         {
+            if (!string.IsNullOrEmpty(webhookEventId))
+            {
+                var insertedEvent = await TryRecordWebhookEventAsync(
+                    connection, transaction, webhookEventId, provider ?? "unknown", "payment.succeeded", paymentReference, cancellationToken);
+                if (!insertedEvent)
+                {
+                    var existingId = await connection.QuerySingleOrDefaultAsync<LockedOrderPaymentRow>(
+                        new CommandDefinition(
+                            "SELECT Id, TotalAmount, Status FROM Orders WHERE PaymentReference = @PaymentReference;",
+                            new { PaymentReference = paymentReference },
+                            transaction,
+                            cancellationToken: cancellationToken));
+                    await transaction.CommitAsync(cancellationToken);
+                    return existingId is null
+                        ? new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty)
+                        : new PaymentTransitionResult(true, true, false, existingId.Id, existingId.Status);
+                }
+            }
+
             const string selectSql = """
                 SELECT Id, TotalAmount, Status
                 FROM Orders
@@ -430,7 +499,7 @@ public sealed class OrderRepository : IOrderRepository
                 return new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty);
             }
 
-            if (order.Status is OrderStatuses.Completed or OrderStatuses.Cancelled)
+            if (order.Status is OrderStatuses.Completed or OrderStatuses.Cancelled or OrderStatuses.Refunded)
             {
                 await transaction.CommitAsync(cancellationToken);
                 return new PaymentTransitionResult(true, true, false, order.Id, order.Status);
@@ -444,13 +513,22 @@ public sealed class OrderRepository : IOrderRepository
 
             const string updateSql = """
                 UPDATE Orders
-                SET Status = 'Completed', PaidAt = @PaidAt
+                SET Status = 'Completed',
+                    PaidAt = @PaidAt,
+                    PaymentProvider = COALESCE(PaymentProvider, @Provider),
+                    ProviderPaymentId = COALESCE(ProviderPaymentId, @ProviderPaymentId)
                 WHERE Id = @OrderId;
                 """;
 
             await connection.ExecuteAsync(new CommandDefinition(
                 updateSql,
-                new { OrderId = order.Id, PaidAt = paidAtUtc.ToUniversalTime() },
+                new
+                {
+                    OrderId = order.Id,
+                    PaidAt = paidAtUtc.ToUniversalTime(),
+                    Provider = provider,
+                    ProviderPaymentId = providerPaymentId
+                },
                 transaction,
                 cancellationToken: cancellationToken));
 
@@ -464,13 +542,47 @@ public sealed class OrderRepository : IOrderRepository
         }
     }
 
-    public Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(
+    public async Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(
         string paymentReference,
+        string? webhookEventId = null,
+        string? provider = null,
         CancellationToken cancellationToken = default)
-        => CancelWithRestockInternalAsync(
+    {
+        if (!string.IsNullOrEmpty(webhookEventId))
+        {
+            await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+            await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var insertedEvent = await TryRecordWebhookEventAsync(
+                    conn, tx, webhookEventId, provider ?? "unknown", "payment.failed", paymentReference, cancellationToken);
+                if (!insertedEvent)
+                {
+                    var existing = await conn.QuerySingleOrDefaultAsync<LockedOrderPaymentRow>(
+                        new CommandDefinition(
+                            "SELECT Id, TotalAmount, Status FROM Orders WHERE PaymentReference = @PaymentReference;",
+                            new { PaymentReference = paymentReference },
+                            tx,
+                            cancellationToken: cancellationToken));
+                    await tx.CommitAsync(cancellationToken);
+                    return existing is null
+                        ? new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty)
+                        : new PaymentTransitionResult(true, true, false, existing.Id, existing.Status);
+                }
+                await tx.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        return await CancelWithRestockInternalAsync(
             "WHERE PaymentReference = @Key",
             new { Key = paymentReference },
             cancellationToken);
+    }
 
     public Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(
         Guid orderId,
@@ -479,6 +591,88 @@ public sealed class OrderRepository : IOrderRepository
             "WHERE Id = @Key",
             new { Key = orderId },
             cancellationToken);
+
+    public async Task<PaymentTransitionResult> MarkOrderRefundedAsync(
+        Guid orderId,
+        string refundReference,
+        bool restock,
+        DateTimeOffset refundedAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            var order = await connection.QuerySingleOrDefaultAsync<LockedOrderPaymentRow>(
+                new CommandDefinition(
+                    "SELECT Id, TotalAmount, Status FROM Orders WHERE Id = @OrderId FOR UPDATE;",
+                    new { OrderId = orderId },
+                    transaction,
+                    cancellationToken: cancellationToken));
+
+            if (order is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty);
+            }
+
+            if (!string.Equals(order.Status, OrderStatuses.Completed, StringComparison.Ordinal))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new PaymentTransitionResult(true, true, false, order.Id, order.Status);
+            }
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE Orders
+                SET Status = 'Refunded',
+                    RefundReference = @RefundReference,
+                    RefundedAt = @RefundedAt
+                WHERE Id = @OrderId;
+                """,
+                new { OrderId = order.Id, RefundReference = refundReference, RefundedAt = refundedAtUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            var restockedBarcodes = new List<string>();
+            if (restock)
+            {
+                restockedBarcodes = (await connection.QueryAsync<string>(
+                    new CommandDefinition(
+                        """
+                        UPDATE Products AS p
+                        SET StockQuantity = p.StockQuantity + oi.Quantity,
+                            UpdatedAt = NOW()
+                        FROM (
+                            SELECT ProductId, Quantity
+                            FROM OrderItems
+                            WHERE OrderId = @OrderId
+                            ORDER BY ProductId
+                        ) AS oi
+                        WHERE p.Id = oi.ProductId
+                        RETURNING p.Barcode;
+                        """,
+                        new { OrderId = order.Id },
+                        transaction,
+                        cancellationToken: cancellationToken))).ToList();
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+
+            foreach (var barcode in restockedBarcodes)
+            {
+                _productCache.RemoveByBarcode(barcode);
+            }
+
+            return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Refunded);
+        }
+        catch (Exception ex)
+        {
+            await SafeRollbackAsync(transaction, ex);
+            throw;
+        }
+    }
 
     public async Task<ExitTransitionResult> MarkOrderExitedAsync(
         Guid orderId,
@@ -542,6 +736,105 @@ public sealed class OrderRepository : IOrderRepository
         }
     }
 
+    public async Task<AbandonedOrderExpiryResult> ExpireAbandonedOrdersAsync(
+        DateTimeOffset olderThanUtc,
+        int batchSize,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            const string findExpiredSql = """
+                SELECT Id
+                FROM Orders
+                WHERE Status = 'Pending'
+                  AND CreatedAt < @Cutoff
+                ORDER BY CreatedAt ASC
+                LIMIT @BatchSize
+                FOR UPDATE SKIP LOCKED;
+                """;
+
+            var expiredIds = (await connection.QueryAsync<Guid>(new CommandDefinition(
+                findExpiredSql,
+                new { Cutoff = olderThanUtc.ToUniversalTime(), BatchSize = batchSize },
+                transaction,
+                cancellationToken: cancellationToken))).ToArray();
+
+            if (expiredIds.Length == 0)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new AbandonedOrderExpiryResult([]);
+            }
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE Orders SET Status = 'Cancelled' WHERE Id = ANY(@Ids);",
+                new { Ids = expiredIds },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            const string restockBatchSql = """
+                UPDATE Products AS p
+                SET StockQuantity = p.StockQuantity + agg.total_qty,
+                    UpdatedAt = NOW()
+                FROM (
+                    SELECT ProductId, SUM(Quantity)::int AS total_qty
+                    FROM OrderItems
+                    WHERE OrderId = ANY(@Ids)
+                    GROUP BY ProductId
+                    ORDER BY ProductId
+                ) AS agg
+                WHERE p.Id = agg.ProductId
+                RETURNING p.Barcode;
+                """;
+
+            var restockedBarcodes = (await connection.QueryAsync<string>(new CommandDefinition(
+                restockBatchSql,
+                new { Ids = expiredIds },
+                transaction,
+                cancellationToken: cancellationToken))).ToList();
+
+            await transaction.CommitAsync(cancellationToken);
+
+            foreach (var barcode in restockedBarcodes)
+            {
+                _productCache.RemoveByBarcode(barcode);
+            }
+
+            return new AbandonedOrderExpiryResult(expiredIds);
+        }
+        catch (Exception ex)
+        {
+            await SafeRollbackAsync(transaction, ex);
+            throw;
+        }
+    }
+
+    private static async Task<bool> TryRecordWebhookEventAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string eventId,
+        string provider,
+        string eventType,
+        string paymentReference,
+        CancellationToken cancellationToken)
+    {
+        const string sql = """
+            INSERT INTO PaymentWebhookEvents (EventId, Provider, EventType, PaymentReference)
+            VALUES (@EventId, @Provider, @EventType, @PaymentReference)
+            ON CONFLICT (EventId) DO NOTHING;
+            """;
+
+        var inserted = await connection.ExecuteAsync(new CommandDefinition(
+            sql,
+            new { EventId = eventId, Provider = provider, EventType = eventType, PaymentReference = paymentReference },
+            transaction,
+            cancellationToken: cancellationToken));
+
+        return inserted == 1;
+    }
+
     private async Task<PaymentTransitionResult> CancelWithRestockInternalAsync(
         string whereClause,
         object keyParam,
@@ -568,7 +861,7 @@ public sealed class OrderRepository : IOrderRepository
                 return new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty);
             }
 
-            if (order.Status is OrderStatuses.Cancelled or OrderStatuses.Completed)
+            if (order.Status is OrderStatuses.Cancelled or OrderStatuses.Completed or OrderStatuses.Refunded)
             {
                 await transaction.CommitAsync(cancellationToken);
                 return new PaymentTransitionResult(true, true, false, order.Id, order.Status);
@@ -624,12 +917,8 @@ public sealed class OrderRepository : IOrderRepository
         NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
-        const string sql = """
-            SELECT
-                o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
-                o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.ExitedAt, o.CreatedAt,
-                oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
-                p.Name AS ProductName
+        var sql = $"""
+            SELECT {OrderSelectColumns}
             FROM Orders o
             LEFT JOIN OrderItems oi ON o.Id = oi.OrderId
             LEFT JOIN Products p ON oi.ProductId = p.Id
@@ -731,6 +1020,8 @@ public sealed class OrderRepository : IOrderRepository
     {
         public Guid Id { get; set; }
         public string PaymentReference { get; set; } = string.Empty;
+        public string? PaymentProvider { get; set; }
+        public string? ProviderPaymentId { get; set; }
         public decimal TotalAmount { get; set; }
         public string Status { get; set; } = string.Empty;
     }

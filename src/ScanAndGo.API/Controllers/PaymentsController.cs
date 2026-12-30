@@ -78,6 +78,25 @@ public sealed class PaymentsController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Simulates a Stripe/Razorpay payment callback using the dummy gateway when Payment:EnableDummySimulator is true.
+    /// </summary>
+    [HttpPost("payments/dummy/simulate")]
+    [Authorize]
+    [EnableRateLimiting("checkout")]
+    [ProducesResponseType<PaymentWebhookResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PaymentWebhookResult>> SimulateDummyPayment(
+        [FromBody] SimulatePaymentRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetUserIdFromToken();
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var result = await _paymentService.SimulateDummyPaymentAsync(request, userId, isAdmin, cancellationToken);
+        return Ok(result);
+    }
+
     private Guid GetUserIdFromToken()
     {
         var userIdValue = User.FindFirstValue("sub")

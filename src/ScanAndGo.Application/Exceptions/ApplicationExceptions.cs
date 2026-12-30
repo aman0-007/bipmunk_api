@@ -19,3 +19,8 @@ public class ConflictException : Exception
 {
     public ConflictException(string message) : base(message) { }
 }
+
+public class LockedException : Exception
+{
+    public LockedException(string message) : base(message) { }
+}

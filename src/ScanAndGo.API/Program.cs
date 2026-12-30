@@ -17,9 +17,17 @@ using ScanAndGo.Application;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Infrastructure;
 using ScanAndGo.Infrastructure.Observability;
+using ScanAndGo.Infrastructure.RateLimiting;
 using ScanAndGo.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Load Docker / Kubernetes / Vault mounted secrets from /run/secrets (key-per-file).
+// File names use double-underscore syntax, e.g. Jwt__Key, ConnectionStrings__DefaultConnection.
+if (Directory.Exists("/run/secrets"))
+{
+    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true, reloadOnChange: true);
+}
 
 // 1. Kestrel & graceful shutdown hardening
 builder.WebHost.ConfigureKestrel(options =>
@@ -97,49 +105,64 @@ builder.Services.AddCors(options =>
     });
 });
 
-// 7. Rate limiting for auth and checkout endpoints
-builder.Services.AddRateLimiter(options =>
+// 7. In-memory rate limiter fallback (used when Redis:ConnectionString is empty)
+var useRedisRateLimiting = !string.IsNullOrWhiteSpace(builder.Configuration["Redis:ConnectionString"]);
+if (!useRedisRateLimiting)
 {
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-    options.AddPolicy("auth", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 10,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            }));
-
-    options.AddPolicy("checkout", httpContext =>
+    builder.Services.AddRateLimiter(options =>
     {
-        var userKey = httpContext.User.FindFirstValue("sub")
-            ?? httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? httpContext.Connection.RemoteIpAddress?.ToString()
-            ?? "unknown";
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-        return RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: userKey,
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 20,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            });
+        options.AddPolicy("auth", httpContext =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }));
+
+        options.AddPolicy("password-reset", httpContext =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 5,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }));
+
+        options.AddPolicy("checkout", httpContext =>
+        {
+            var userKey = httpContext.User.FindFirstValue("sub")
+                ?? httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                ?? "unknown";
+
+            return RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: userKey,
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 20,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
+        });
     });
-});
+}
 
-// 8. JWT Authentication with strict validation parameters
+// 8. JWT Authentication with strict validation + TokenVersion revocation check
 var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
 var jwtOptions = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
 var jwtKeyBytes = Encoding.UTF8.GetBytes(jwtOptions.Key);
 if (jwtKeyBytes.Length < 32)
 {
     throw new InvalidOperationException(
-        "Jwt:Key must be configured with at least 32 UTF-8 bytes (256 bits) via environment variables or user secrets.");
+        "Jwt:Key must be configured with at least 32 UTF-8 bytes (256 bits) via /run/secrets, environment variables, or user secrets.");
 }
 
 if (string.IsNullOrWhiteSpace(jwtOptions.Issuer) || string.IsNullOrWhiteSpace(jwtOptions.Audience))
@@ -167,6 +190,40 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             NameClaimType = "sub",
             RoleClaimType = "role"
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var sub = context.Principal?.FindFirstValue("sub");
+                var tvRaw = context.Principal?.FindFirstValue(JwtTokenService.TokenVersionClaim);
+                if (!Guid.TryParse(sub, out var userId) || !int.TryParse(tvRaw, out var tokenVersion))
+                {
+                    context.Fail("Token is missing required session claims.");
+                    return;
+                }
+
+                var sessionStore = context.HttpContext.RequestServices.GetRequiredService<ISessionRevocationStore>();
+                var currentVersion = await sessionStore.GetTokenVersionAsync(userId, context.HttpContext.RequestAborted);
+                if (currentVersion is null)
+                {
+                    var userRepo = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+                    var user = await userRepo.GetByIdAsync(userId, context.HttpContext.RequestAborted);
+                    if (user is null)
+                    {
+                        context.Fail("User account no longer exists.");
+                        return;
+                    }
+
+                    currentVersion = user.TokenVersion;
+                    await sessionStore.SetTokenVersionAsync(userId, currentVersion.Value, context.HttpContext.RequestAborted);
+                }
+
+                if (tokenVersion != currentVersion.Value)
+                {
+                    context.Fail("Session has been revoked.");
+                }
+            }
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -184,8 +241,9 @@ builder.Services.AddSwaggerGen(c =>
     {
         Title = "ScanAndGo API",
         Version = "v1",
-        Description = "Scan & Go retail checkout API with JWT authentication, idempotent orders, " +
-                      "HMAC-signed payment webhooks, single-use exit QR verification, admin operations, and audit logging."
+        Description = "Scan & Go retail checkout API with JWT + refresh token rotation, account lockout, " +
+                      "password reset, Redis-backed rate limiting, dummy Stripe/Razorpay payment workflow, " +
+                      "abandoned-order expiry, single-use exit QR verification, admin operations, and audit logging."
     });
 
     c.DocInclusionPredicate((docName, apiDesc) =>
@@ -251,7 +309,16 @@ if (builder.Configuration.GetValue("HttpsRedirection:Enabled", true))
 app.UseResponseCompression();
 app.UseCors("ConfiguredOrigins");
 app.UseAuthentication();
-app.UseRateLimiter();
+
+if (useRedisRateLimiting)
+{
+    app.UseMiddleware<RedisRateLimitMiddleware>();
+}
+else
+{
+    app.UseRateLimiter();
+}
+
 app.UseAuthorization();
 
 app.MapHealthChecks("/health", new HealthCheckOptions

@@ -11,6 +11,8 @@ namespace ScanAndGo.Infrastructure.Security;
 
 public sealed class JwtTokenService : ITokenService
 {
+    public const string TokenVersionClaim = "tv";
+
     private static readonly JsonWebTokenHandler TokenHandler = new();
 
     private readonly JwtOptions _options;
@@ -48,7 +50,8 @@ public sealed class JwtTokenService : ITokenService
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
                 new Claim(JwtRegisteredClaimNames.Email, user.Email),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-                new Claim("role", user.Role)
+                new Claim("role", user.Role),
+                new Claim(TokenVersionClaim, user.TokenVersion.ToString())
             ])
         };
 

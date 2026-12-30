@@ -20,6 +20,8 @@ public sealed record ExitTransitionResult(
     decimal TotalAmount,
     int ItemCount);
 
+public sealed record AbandonedOrderExpiryResult(IReadOnlyList<Guid> ExpiredOrderIds);
+
 public interface IOrderRepository
 {
     Task<CheckoutResult> ExecuteCheckoutAsync(
@@ -34,6 +36,12 @@ public interface IOrderRepository
 
     Task<OrderResponseDto?> GetByIdAsync(
         Guid orderId,
+        Guid userId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default);
+
+    Task<OrderResponseDto?> GetByPaymentReferenceAsync(
+        string paymentReference,
         Guid userId,
         bool isAdmin,
         CancellationToken cancellationToken = default);
@@ -57,6 +65,8 @@ public interface IOrderRepository
         Guid userId,
         bool isAdmin,
         string candidatePaymentReference,
+        string provider,
+        string providerPaymentId,
         string currency,
         CancellationToken cancellationToken = default);
 
@@ -64,19 +74,36 @@ public interface IOrderRepository
         string paymentReference,
         decimal paidAmount,
         DateTimeOffset paidAtUtc,
+        string? webhookEventId = null,
+        string? provider = null,
+        string? providerPaymentId = null,
         CancellationToken cancellationToken = default);
 
     Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(
         string paymentReference,
+        string? webhookEventId = null,
+        string? provider = null,
         CancellationToken cancellationToken = default);
 
     Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(
         Guid orderId,
         CancellationToken cancellationToken = default);
 
+    Task<PaymentTransitionResult> MarkOrderRefundedAsync(
+        Guid orderId,
+        string refundReference,
+        bool restock,
+        DateTimeOffset refundedAtUtc,
+        CancellationToken cancellationToken = default);
+
     Task<ExitTransitionResult> MarkOrderExitedAsync(
         Guid orderId,
         Guid userId,
         DateTimeOffset exitedAtUtc,
+        CancellationToken cancellationToken = default);
+
+    Task<AbandonedOrderExpiryResult> ExpireAbandonedOrdersAsync(
+        DateTimeOffset olderThanUtc,
+        int batchSize,
         CancellationToken cancellationToken = default);
 }

@@ -1,0 +1,34 @@
+# Automatic HTTPS (Let's Encrypt in production for a real domain, or local TLS for localhost).
+# Set DOMAIN=api.yourdomain.com in .env for automatic public TLS certificates.
+
+{$DOMAIN:localhost} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    request_body {
+        max_size 2MB
+    }
+
+    handle /api/* {
+        reverse_proxy api:8080 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    handle /health* {
+        reverse_proxy api:8080
+    }
+
+    handle {
+        respond "Not Found" 404
+    }
+}

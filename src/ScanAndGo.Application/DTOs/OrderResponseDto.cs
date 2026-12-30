@@ -19,7 +19,11 @@ public sealed class OrderResponseDto
     public decimal TotalAmount { get; set; }
     public string Status { get; set; } = string.Empty;
     public string? PaymentReference { get; set; }
+    public string? PaymentProvider { get; set; }
+    public string? ProviderPaymentId { get; set; }
+    public string? RefundReference { get; set; }
     public DateTimeOffset? PaidAt { get; set; }
+    public DateTimeOffset? RefundedAt { get; set; }
     public DateTimeOffset? ExitedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public List<OrderItemResponseDto> Items { get; set; } = [];
