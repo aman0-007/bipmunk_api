@@ -61,6 +61,7 @@ public sealed class OrdersController : ControllerBase
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType<OrderResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<OrderResponseDto>> GetOrderById(
@@ -75,6 +76,8 @@ public sealed class OrdersController : ControllerBase
 
     [HttpPost("{id:guid}/exit-pass")]
     [ProducesResponseType<ExitPassDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ExitPassDto>> IssueExitPass(
@@ -90,8 +93,10 @@ public sealed class OrdersController : ControllerBase
     [HttpPost("verify-exit")]
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType<ExitVerificationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ExitVerificationResult>> VerifyExitPass(
         [FromBody] VerifyExitRequest request,

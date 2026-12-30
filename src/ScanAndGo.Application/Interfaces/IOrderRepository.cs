@@ -83,6 +83,7 @@ public interface IOrderRepository
         string paymentReference,
         string? webhookEventId = null,
         string? provider = null,
+        string? eventType = null,
         CancellationToken cancellationToken = default);
 
     Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(
@@ -95,6 +96,16 @@ public interface IOrderRepository
         bool restock,
         DateTimeOffset refundedAtUtc,
         CancellationToken cancellationToken = default);
+
+    Task<bool> TryClaimOrderForRefundAsync(
+        Guid orderId,
+        string claimReference,
+        CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+    Task ReleaseRefundClaimAsync(
+        Guid orderId,
+        string claimReference,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     Task<ExitTransitionResult> MarkOrderExitedAsync(
         Guid orderId,

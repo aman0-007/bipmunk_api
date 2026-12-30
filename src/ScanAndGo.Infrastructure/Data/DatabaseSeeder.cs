@@ -71,6 +71,10 @@ public sealed class DatabaseSeeder
 
                 var adminEmail = (_configuration["Seed:AdminEmail"] ?? "admin@scanandgo.com").Trim().ToLowerInvariant();
                 var shopperEmail = (_configuration["Seed:ShopperEmail"] ?? "shopper@scanandgo.com").Trim().ToLowerInvariant();
+                if (string.Equals(adminEmail, shopperEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("Seed:AdminEmail and Seed:ShopperEmail must be distinct email addresses.");
+                }
 
                 var users = new[]
                 {
@@ -78,8 +82,14 @@ public sealed class DatabaseSeeder
                     new { Email = shopperEmail, PasswordHash = _passwordHasher.Hash(shopperPassword), Role = Roles.Shopper }
                 };
 
-                await connection.ExecuteAsync(new CommandDefinition(
+                var insertedUsers = await connection.ExecuteAsync(new CommandDefinition(
                     insertUserSql, users, transaction, cancellationToken: cancellationToken));
+                if (insertedUsers < users.Length)
+                {
+                    _logger.LogInformation(
+                        "Inserted {Inserted}/{Expected} seed users (remaining already existed or conflicted).",
+                        insertedUsers, users.Length);
+                }
             }
 
             const string insertProductSql = """

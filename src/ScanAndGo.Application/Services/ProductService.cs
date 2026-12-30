@@ -39,8 +39,8 @@ public sealed class ProductService : IProductService
         ProductFilter filter,
         CancellationToken cancellationToken = default)
     {
-        var safePage = Math.Max(1, filter.Page);
         var safePageSize = filter.PageSize <= 0 ? DefaultPageSize : Math.Min(filter.PageSize, MaxPageSize);
+        var safePage = Math.Clamp(filter.Page, 1, int.MaxValue / safePageSize);
         var safeSearch = string.IsNullOrWhiteSpace(filter.Search) ? null : filter.Search.Trim();
         var safeCategory = string.IsNullOrWhiteSpace(filter.Category) ? null : filter.Category.Trim();
 
@@ -113,16 +113,14 @@ public sealed class ProductService : IProductService
         var name = NormalizeAndValidateName(request.Name);
         var category = NormalizeAndValidateCategory(request.Category);
 
-        if (request.Price < 0)
-        {
-            throw new ValidationException("Product price cannot be negative.");
-        }
+        ValidatePrice(request.Price);
 
         if (request.StockQuantity < 0)
         {
             throw new ValidationException("Stock quantity cannot be negative.");
         }
 
+        var now = DateTimeOffset.UtcNow;
         var product = new Product
         {
             StoreId = request.StoreId is null || request.StoreId == Guid.Empty ? DefaultStore.Id : request.StoreId.Value,
@@ -131,7 +129,9 @@ public sealed class ProductService : IProductService
             Category = category,
             Price = request.Price,
             StockQuantity = request.StockQuantity,
-            IsActive = true
+            IsActive = true,
+            CreatedAt = now,
+            UpdatedAt = now
         };
 
         product.Id = await _productRepository.CreateAsync(product, cancellationToken);
@@ -168,10 +168,7 @@ public sealed class ProductService : IProductService
         var name = NormalizeAndValidateName(request.Name);
         var category = NormalizeAndValidateCategory(request.Category);
 
-        if (request.Price < 0)
-        {
-            throw new ValidationException("Product price cannot be negative.");
-        }
+        ValidatePrice(request.Price);
 
         var updated = await _productRepository.UpdateAsync(new Product
         {
@@ -246,6 +243,11 @@ public sealed class ProductService : IProductService
             throw new ValidationException("A non-zero stock adjustment delta is required.");
         }
 
+        if (request.Delta is < -100000 or > 100000)
+        {
+            throw new ValidationException("Stock adjustment delta must be between -100000 and 100000.");
+        }
+
         var updated = await _productRepository.AdjustStockAtomicAsync(productId, request.Delta, cancellationToken);
         if (updated is null)
         {
@@ -253,6 +255,11 @@ public sealed class ProductService : IProductService
             if (existing is null)
             {
                 throw new NotFoundException("Product was not found.");
+            }
+
+            if ((long)existing.StockQuantity + request.Delta > int.MaxValue)
+            {
+                throw new ConflictException("Stock adjustment would exceed maximum supported inventory.");
             }
 
             throw new ConflictException("Stock adjustment would result in negative inventory.");
@@ -316,6 +323,24 @@ public sealed class ProductService : IProductService
         }
 
         return normalized;
+    }
+
+    private static void ValidatePrice(decimal price)
+    {
+        if (price < 0)
+        {
+            throw new ValidationException("Product price cannot be negative.");
+        }
+
+        if (price > 9_999_999_999.99m)
+        {
+            throw new ValidationException("Product price exceeds maximum supported value.");
+        }
+
+        if (decimal.Round(price, 2) != price)
+        {
+            throw new ValidationException("Product price must have at most 2 decimal places.");
+        }
     }
 
     private static ProductDto MapToDto(Product product) => new()

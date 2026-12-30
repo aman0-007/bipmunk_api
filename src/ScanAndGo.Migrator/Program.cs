@@ -23,17 +23,37 @@ var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
     ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
     ?? "Production";
 
-var configBuilder = new ConfigurationBuilder()
-    .SetBasePath(AppContext.BaseDirectory)
-    .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
-    .AddJsonFile($"appsettings.{environment}.json", optional: true, reloadOnChange: false);
-
 var apiProjectPath = ResolveOptionalApiConfigPath();
+var configBuilder = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory);
+
 if (apiProjectPath is not null)
 {
-    configBuilder
-        .AddJsonFile(Path.Combine(apiProjectPath, "appsettings.json"), optional: true, reloadOnChange: false)
-        .AddJsonFile(Path.Combine(apiProjectPath, $"appsettings.{environment}.json"), optional: true, reloadOnChange: false);
+    configBuilder.AddJsonFile(Path.Combine(apiProjectPath, "appsettings.json"), optional: true, reloadOnChange: false);
+}
+
+configBuilder.AddJsonFile("appsettings.json", optional: true, reloadOnChange: false);
+
+if (apiProjectPath is not null)
+{
+    configBuilder.AddJsonFile(Path.Combine(apiProjectPath, $"appsettings.{environment}.json"), optional: true, reloadOnChange: false);
+}
+
+configBuilder.AddJsonFile($"appsettings.{environment}.json", optional: true, reloadOnChange: false);
+
+if (Directory.Exists("/run/secrets"))
+{
+    var secretValues = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+    foreach (var file in Directory.EnumerateFiles("/run/secrets"))
+    {
+        var key = Path.GetFileName(file).Replace("__", ":", StringComparison.Ordinal);
+        secretValues[key] = File.ReadAllText(file);
+    }
+
+    if (secretValues.Count > 0)
+    {
+        configBuilder.AddInMemoryCollection(secretValues);
+    }
 }
 
 configBuilder.AddEnvironmentVariables();

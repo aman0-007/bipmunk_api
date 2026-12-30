@@ -38,6 +38,11 @@ public sealed class ExitPassService : IExitPassService
         bool isAdmin,
         CancellationToken cancellationToken = default)
     {
+        if (userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
         if (orderId == Guid.Empty)
         {
             throw new ValidationException("A valid order ID is required.");
@@ -68,12 +73,23 @@ public sealed class ExitPassService : IExitPassService
         Guid staffUserId,
         CancellationToken cancellationToken = default)
     {
+        if (staffUserId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
         if (request is null || string.IsNullOrWhiteSpace(request.Token))
         {
             throw new ValidationException("Exit pass token is required.");
         }
 
-        if (!_tokenService.TryValidateToken(request.Token.Trim(), out var orderId, out var userId))
+        var trimmedToken = request.Token.Trim();
+        if (trimmedToken.Length > 512)
+        {
+            throw new ValidationException("Exit pass token must not exceed 512 characters.");
+        }
+
+        if (!_tokenService.TryValidateToken(trimmedToken, out var orderId, out var userId))
         {
             _logger.LogWarning("Rejected invalid or expired exit pass token by StaffUserId {StaffUserId}.", staffUserId);
             throw new UnauthorizedException("Invalid or expired exit pass token.");

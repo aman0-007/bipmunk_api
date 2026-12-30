@@ -160,6 +160,11 @@ public sealed class OrderService : IOrderService
         bool isAdmin,
         CancellationToken cancellationToken = default)
     {
+        if (userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
         if (orderId == Guid.Empty)
         {
             throw new ValidationException("A valid order ID is required.");
@@ -185,8 +190,8 @@ public sealed class OrderService : IOrderService
             throw new UnauthorizedException("A valid authenticated user is required.");
         }
 
-        var safePage = Math.Max(1, page);
         var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var safePage = Math.Clamp(page, 1, int.MaxValue / safePageSize);
 
         return await _orderRepository.GetByUserIdPagedAsync(userId, safePage, safePageSize, cancellationToken);
     }

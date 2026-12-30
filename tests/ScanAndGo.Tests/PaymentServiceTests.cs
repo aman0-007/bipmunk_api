@@ -43,7 +43,7 @@ public sealed class PaymentServiceTests
             return Task.FromResult(NextTransition ?? new PaymentTransitionResult(true, false, false, Guid.NewGuid(), OrderStatuses.Completed));
         }
 
-        public Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(string paymentReference, string? webhookEventId = null, string? provider = null, CancellationToken cancellationToken = default)
+        public Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(string paymentReference, string? webhookEventId = null, string? provider = null, string? eventType = null, CancellationToken cancellationToken = default)
         {
             CancelCalls++;
             return Task.FromResult(NextTransition ?? new PaymentTransitionResult(true, false, false, Guid.NewGuid(), OrderStatuses.Cancelled));

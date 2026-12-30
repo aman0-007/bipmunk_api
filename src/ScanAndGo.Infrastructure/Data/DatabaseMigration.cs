@@ -7,6 +7,8 @@ namespace ScanAndGo.Infrastructure.Data;
 
 public sealed partial class DatabaseMigration
 {
+    private const long MigrationAdvisoryLockId = 8_214_709_113_442_001L;
+
     private const string EnsureHistoryTableSql = """
         CREATE TABLE IF NOT EXISTS SchemaMigrations (
             Version VARCHAR(255) PRIMARY KEY,
@@ -34,21 +36,43 @@ public sealed partial class DatabaseMigration
         var scriptsPath = ResolveScriptsPath();
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
 
-        await connection.ExecuteAsync(new CommandDefinition(EnsureHistoryTableSql, cancellationToken: cancellationToken));
+        await connection.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_lock(@LockId);",
+            new { LockId = MigrationAdvisoryLockId },
+            cancellationToken: cancellationToken));
 
-        var appliedVersions = (await connection.QueryAsync<string>(
-            new CommandDefinition(
-                "SELECT Version FROM SchemaMigrations ORDER BY Version;",
-                cancellationToken: cancellationToken)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (normalizedDirection == "up")
+        try
         {
-            await ApplyPendingUpMigrationsAsync(connection, scriptsPath, appliedVersions, cancellationToken);
+            await connection.ExecuteAsync(new CommandDefinition(EnsureHistoryTableSql, cancellationToken: cancellationToken));
+
+            var appliedVersions = (await connection.QueryAsync<string>(
+                new CommandDefinition(
+                    "SELECT Version FROM SchemaMigrations ORDER BY Version;",
+                    cancellationToken: cancellationToken)))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (normalizedDirection == "up")
+            {
+                await ApplyPendingUpMigrationsAsync(connection, scriptsPath, appliedVersions, cancellationToken);
+            }
+            else
+            {
+                await RollbackLatestMigrationAsync(connection, scriptsPath, appliedVersions, cancellationToken);
+            }
         }
-        else
+        finally
         {
-            await RollbackLatestMigrationAsync(connection, scriptsPath, appliedVersions, cancellationToken);
+            try
+            {
+                await connection.ExecuteAsync(new CommandDefinition(
+                    "SELECT pg_advisory_unlock(@LockId);",
+                    new { LockId = MigrationAdvisoryLockId },
+                    cancellationToken: CancellationToken.None));
+            }
+            catch (Exception unlockEx)
+            {
+                _logger.LogWarning(unlockEx, "Failed to release migration advisory lock.");
+            }
         }
     }
 
@@ -120,10 +144,14 @@ public sealed partial class DatabaseMigration
             .ThenBy(v => v, StringComparer.OrdinalIgnoreCase)
             .Last();
 
-        var downScriptPath = Path.Combine(scriptsPath, $"{latestVersion}.down.sql");
-        if (!File.Exists(downScriptPath))
+        var downScriptPath = Directory.GetFiles(scriptsPath, "*.down.sql")
+            .FirstOrDefault(path => string.Equals(ExtractVersion(path, ".down.sql"), latestVersion, StringComparison.OrdinalIgnoreCase));
+
+        if (downScriptPath is null)
         {
-            throw new FileNotFoundException($"Down migration script not found for version '{latestVersion}'.", downScriptPath);
+            throw new FileNotFoundException(
+                $"Down migration script not found for version '{latestVersion}'.",
+                Path.Combine(scriptsPath, $"{latestVersion}.down.sql"));
         }
 
         var sql = await File.ReadAllTextAsync(downScriptPath, cancellationToken);
@@ -134,7 +162,7 @@ public sealed partial class DatabaseMigration
         {
             await connection.ExecuteAsync(new CommandDefinition(sql, transaction: transaction, cancellationToken: cancellationToken));
             await connection.ExecuteAsync(new CommandDefinition(
-                "DELETE FROM SchemaMigrations WHERE Version = @Version;",
+                "DELETE FROM SchemaMigrations WHERE LOWER(Version) = LOWER(@Version);",
                 new { Version = latestVersion },
                 transaction,
                 cancellationToken: cancellationToken));
@@ -178,10 +206,10 @@ public sealed partial class DatabaseMigration
         return fileName[..^suffix.Length];
     }
 
-    private static int ParseNumericVersion(string version)
+    private static long ParseNumericVersion(string version)
     {
         var match = DigitsRegex().Match(version);
-        return match.Success && int.TryParse(match.Value, out var number) ? number : int.MaxValue;
+        return match.Success && long.TryParse(match.Value, out var number) ? number : long.MaxValue;
     }
 
     [GeneratedRegex(@"\d+")]

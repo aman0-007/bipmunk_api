@@ -1,7 +1,7 @@
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using ScanAndGo.Application.Interfaces;
+using StackExchange.Redis;
 
 namespace ScanAndGo.Infrastructure.Caching;
 
@@ -13,6 +13,7 @@ public sealed class MemorySessionRevocationStore : ISessionRevocationStore
     };
 
     private readonly IMemoryCache _cache;
+    private readonly object _gate = new();
 
     public MemorySessionRevocationStore(IMemoryCache cache)
     {
@@ -27,7 +28,17 @@ public sealed class MemorySessionRevocationStore : ISessionRevocationStore
 
     public Task SetTokenVersionAsync(Guid userId, int tokenVersion, CancellationToken cancellationToken = default)
     {
-        _cache.Set(BuildKey(userId), tokenVersion, Options);
+        var key = BuildKey(userId);
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(key, out int existing) && existing >= tokenVersion)
+            {
+                return Task.CompletedTask;
+            }
+
+            _cache.Set(key, tokenVersion, Options);
+        }
+
         return Task.CompletedTask;
     }
 
@@ -36,26 +47,36 @@ public sealed class MemorySessionRevocationStore : ISessionRevocationStore
 
 public sealed class RedisSessionRevocationStore : ISessionRevocationStore
 {
-    private static readonly DistributedCacheEntryOptions Options = new()
-    {
-        AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24)
-    };
+    private const long TtlSeconds = 24 * 60 * 60;
 
-    private readonly IDistributedCache _cache;
+    // Monotonic set: only updates the cached version if missing or strictly greater than current value.
+    private const string MonotonicSetScript = """
+        local current = redis.call('GET', KEYS[1])
+        local incoming = tonumber(ARGV[1])
+        if (not current) or (tonumber(current) < incoming) then
+            redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+            return incoming
+        end
+        return tonumber(current)
+        """;
+
+    private readonly IConnectionMultiplexer _redis;
     private readonly ILogger<RedisSessionRevocationStore> _logger;
 
-    public RedisSessionRevocationStore(IDistributedCache cache, ILogger<RedisSessionRevocationStore> logger)
+    public RedisSessionRevocationStore(IConnectionMultiplexer redis, ILogger<RedisSessionRevocationStore> logger)
     {
-        _cache = cache;
+        _redis = redis;
         _logger = logger;
     }
 
     public async Task<int?> GetTokenVersionAsync(Guid userId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var raw = await _cache.GetStringAsync(BuildKey(userId), cancellationToken);
-            return int.TryParse(raw, out var version) ? version : null;
+            var db = _redis.GetDatabase();
+            var raw = await db.StringGetAsync(BuildKey(userId));
+            return raw.HasValue && int.TryParse(raw.ToString(), out var version) ? version : null;
         }
         catch (Exception ex)
         {
@@ -66,15 +87,26 @@ public sealed class RedisSessionRevocationStore : ISessionRevocationStore
 
     public async Task SetTokenVersionAsync(Guid userId, int tokenVersion, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        var key = BuildKey(userId);
         try
         {
-            await _cache.SetStringAsync(BuildKey(userId), tokenVersion.ToString(), Options, cancellationToken);
+            var db = _redis.GetDatabase();
+            await db.ScriptEvaluateAsync(MonotonicSetScript, [key], [tokenVersion, TtlSeconds]);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Redis session version write failed for UserId {UserId}.", userId);
+            _logger.LogError(ex, "Redis monotonic session version write failed for UserId {UserId}; attempting cache invalidation.", userId);
+            try
+            {
+                await _redis.GetDatabase().KeyDeleteAsync(key);
+            }
+            catch (Exception deleteEx)
+            {
+                _logger.LogError(deleteEx, "Redis session version key deletion also failed for UserId {UserId}.", userId);
+            }
         }
     }
 
-    private static string BuildKey(Guid userId) => $"session:tv:{userId:N}";
+    private static RedisKey BuildKey(Guid userId) => new($"scanandgo:session:tv:{userId:N}");
 }

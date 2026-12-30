@@ -29,3 +29,9 @@ tests/
 Dockerfile
 docker-compose*.yml
 docker/
+
+# Local secrets & backups
+secrets/
+secrets.json
+**/appsettings.Local.json
+backups/

@@ -93,8 +93,12 @@ public sealed class UserRepository : IUserRepository
     {
         const string sql = """
             UPDATE Users
-            SET FailedLoginAttempts = FailedLoginAttempts + 1,
+            SET FailedLoginAttempts = CASE
+                    WHEN LockoutUntil IS NOT NULL AND LockoutUntil <= @Now THEN 1
+                    ELSE LEAST(FailedLoginAttempts + 1, 1000000)
+                END,
                 LockoutUntil = CASE
+                    WHEN LockoutUntil IS NOT NULL AND LockoutUntil <= @Now THEN NULL
                     WHEN FailedLoginAttempts + 1 >= @MaxAttempts THEN @LockoutUntil
                     ELSE LockoutUntil
                 END
@@ -108,6 +112,7 @@ public sealed class UserRepository : IUserRepository
             {
                 Id = userId,
                 MaxAttempts = maxAttempts,
+                Now = nowUtc.ToUniversalTime(),
                 LockoutUntil = nowUtc.Add(lockoutDuration).ToUniversalTime()
             },
             cancellationToken: cancellationToken));
@@ -137,8 +142,9 @@ public sealed class UserRepository : IUserRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        return await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+        var newVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
             sql, new { Id = userId }, cancellationToken: cancellationToken));
+        return newVersion ?? throw new ScanAndGo.Application.Exceptions.NotFoundException("User account was not found.");
     }
 
     public async Task<int> UpdatePasswordAndRevokeSessionsAsync(
@@ -162,11 +168,17 @@ public sealed class UserRepository : IUserRepository
                 RETURNING TokenVersion;
                 """;
 
-            var newVersion = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+            var newVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
                 updateUserSql,
                 new { Id = userId, PasswordHash = newPasswordHash },
                 transaction,
                 cancellationToken: cancellationToken));
+
+            if (newVersion is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                throw new ScanAndGo.Application.Exceptions.NotFoundException("User account was not found.");
+            }
 
             await connection.ExecuteAsync(new CommandDefinition(
                 "UPDATE RefreshTokens SET RevokedAt = @Now WHERE UserId = @Id AND RevokedAt IS NULL;",
@@ -174,12 +186,18 @@ public sealed class UserRepository : IUserRepository
                 transaction,
                 cancellationToken: cancellationToken));
 
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE PasswordResetTokens SET UsedAt = @Now WHERE UserId = @Id AND UsedAt IS NULL;",
+                new { Id = userId, Now = nowUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
             await transaction.CommitAsync(cancellationToken);
-            return newVersion;
+            return newVersion.Value;
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            await SafeRollbackAsync(transaction);
             throw;
         }
     }
@@ -237,8 +255,20 @@ public sealed class UserRepository : IUserRepository
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            await SafeRollbackAsync(transaction);
             throw;
+        }
+    }
+
+    private static async Task SafeRollbackAsync(NpgsqlTransaction transaction)
+    {
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+        catch
+        {
+            // Preserve the original exception if the connection is already faulted.
         }
     }
 }

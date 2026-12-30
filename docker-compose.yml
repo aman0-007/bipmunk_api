@@ -129,7 +129,8 @@ services:
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1;api}
       ForwardedHeaders__Enabled: "true"
       ForwardedHeaders__ForwardLimit: "1"
-      ForwardedHeaders__KnownNetworks__0: ${TRUSTED_PROXY_CIDR:-172.28.0.0/16}
+      ForwardedHeaders__KnownProxies__0: ${TRUSTED_PROXY_IP_NGINX:-172.28.0.10}
+      ForwardedHeaders__KnownProxies__1: ${TRUSTED_PROXY_IP_CADDY:-172.28.0.11}
       HttpsRedirection__Enabled: "false"
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-scanandgo};Username=${POSTGRES_USER:-scango};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env};SSL Mode=Prefer;Pooling=true;Maximum Pool Size=100
       Redis__ConnectionString: ${REDIS_CONNECTION_STRING:-}

@@ -25,6 +25,7 @@ public sealed class AdminController : ControllerBase
 
     [HttpGet("orders")]
     [ProducesResponseType<PagedResult<OrderResponseDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<PagedResult<OrderResponseDto>>> GetOrders(
@@ -41,6 +42,9 @@ public sealed class AdminController : ControllerBase
 
     [HttpPost("orders/{id:guid}/cancel")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CancelOrder(Guid id, CancellationToken cancellationToken = default)
@@ -52,6 +56,9 @@ public sealed class AdminController : ControllerBase
 
     [HttpPost("orders/{id:guid}/refund")]
     [ProducesResponseType<RefundOrderResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RefundOrderResult>> RefundOrder(
@@ -66,6 +73,9 @@ public sealed class AdminController : ControllerBase
 
     [HttpGet("audit-logs")]
     [ProducesResponseType<PagedResult<AuditLogDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<PagedResult<AuditLogDto>>> GetAuditLogs(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,

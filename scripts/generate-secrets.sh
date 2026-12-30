@@ -27,4 +27,5 @@ write_secret "Payment__WebhookSecret" "$(openssl rand -base64 48)"
 write_secret "ExitPass__Secret" "$(openssl rand -base64 48)"
 write_secret "postgres_password" "$(openssl rand -hex 24)"
 
-echo "Done. Mount ${SECRETS_DIR} into /run/secrets or configure Docker/K8s/Vault secrets."
+echo "Done. For non-root API/Migrator containers (UID 1654), ensure mounted /run/secrets files are readable by UID 1654 (e.g., via orchestrator secret projection with uid=1654, mode=0400)."
+echo "Note: postgres_password is for the PostgreSQL container; configure ConnectionStrings__DefaultConnection accordingly in external orchestrators."

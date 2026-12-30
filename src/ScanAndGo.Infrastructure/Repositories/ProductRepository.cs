@@ -90,7 +90,7 @@ public sealed class ProductRepository : IProductRepository
             LIMIT @Limit OFFSET @Offset;
             """;
 
-        var offset = (filter.Page - 1) * filter.PageSize;
+        var offset = (long)(filter.Page - 1) * filter.PageSize;
         parameters.Add("Limit", filter.PageSize);
         parameters.Add("Offset", offset);
 
@@ -177,7 +177,7 @@ public sealed class ProductRepository : IProductRepository
             SET StockQuantity = StockQuantity + @Delta,
                 UpdatedAt = NOW()
             WHERE Id = @Id
-              AND StockQuantity + @Delta >= 0
+              AND StockQuantity::bigint + @Delta BETWEEN 0 AND 2147483647
             RETURNING Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt;
             """;
 

@@ -10,6 +10,7 @@ public sealed class AdminService : IAdminService
 {
     private const int DefaultPageSize = 20;
     private const int MaxPageSize = 100;
+    private const int MaxActionLength = 100;
 
     private readonly IOrderRepository _orderRepository;
     private readonly IAuditLogRepository _auditLogRepository;
@@ -33,17 +34,21 @@ public sealed class AdminService : IAdminService
         Guid? storeId = null,
         CancellationToken cancellationToken = default)
     {
-        var safePage = Math.Max(1, page);
         var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var safePage = Math.Clamp(page, 1, int.MaxValue / safePageSize);
 
         string? normalizedStatus = null;
         if (!string.IsNullOrWhiteSpace(status))
         {
-            normalizedStatus = status.Trim();
-            if (normalizedStatus is not (OrderStatuses.Pending or OrderStatuses.Completed or OrderStatuses.Cancelled))
+            var trimmed = status.Trim();
+            normalizedStatus = trimmed.ToLowerInvariant() switch
             {
-                throw new ValidationException("Invalid order status filter.");
-            }
+                "pending" => OrderStatuses.Pending,
+                "completed" => OrderStatuses.Completed,
+                "cancelled" => OrderStatuses.Cancelled,
+                "refunded" => OrderStatuses.Refunded,
+                _ => throw new ValidationException("Invalid order status filter.")
+            };
         }
 
         return await _orderRepository.GetAllPagedAsync(
@@ -52,6 +57,11 @@ public sealed class AdminService : IAdminService
 
     public async Task CancelOrderAsync(Guid orderId, Guid adminUserId, CancellationToken cancellationToken = default)
     {
+        if (adminUserId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
         if (orderId == Guid.Empty)
         {
             throw new ValidationException("A valid order ID is required.");
@@ -83,9 +93,13 @@ public sealed class AdminService : IAdminService
         string? action = null,
         CancellationToken cancellationToken = default)
     {
-        var safePage = Math.Max(1, page);
         var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var safePage = Math.Clamp(page, 1, int.MaxValue / safePageSize);
         var safeAction = string.IsNullOrWhiteSpace(action) ? null : action.Trim();
+        if (safeAction is { Length: > MaxActionLength })
+        {
+            throw new ValidationException($"Action filter must not exceed {MaxActionLength} characters.");
+        }
 
         return await _auditLogRepository.GetPagedAsync(safePage, safePageSize, safeAction, cancellationToken);
     }

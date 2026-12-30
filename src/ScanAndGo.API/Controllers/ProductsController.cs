@@ -23,6 +23,7 @@ public sealed class ProductsController : ControllerBase
 
     [HttpGet]
     [ProducesResponseType<PagedResult<ProductDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<PagedResult<ProductDto>>> GetProducts(
         [FromQuery] int page = 1,
@@ -63,7 +64,7 @@ public sealed class ProductsController : ControllerBase
         [FromBody] CreateProductRequest request,
         CancellationToken cancellationToken)
     {
-        var created = await _productService.CreateProductAsync(request, GetOptionalUserId(), cancellationToken);
+        var created = await _productService.CreateProductAsync(request, GetUserIdFromToken(), cancellationToken);
         return CreatedAtAction(nameof(GetProductByBarcode), new { barcode = created.Barcode }, created);
     }
 
@@ -71,6 +72,7 @@ public sealed class ProductsController : ControllerBase
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ProductDto>> UpdateProduct(
@@ -78,18 +80,20 @@ public sealed class ProductsController : ControllerBase
         [FromBody] UpdateProductRequest request,
         CancellationToken cancellationToken)
     {
-        var updated = await _productService.UpdateProductAsync(id, request, GetOptionalUserId(), cancellationToken);
+        var updated = await _productService.UpdateProductAsync(id, request, GetUserIdFromToken(), cancellationToken);
         return Ok(updated);
     }
 
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProduct(Guid id, CancellationToken cancellationToken)
     {
-        await _productService.DeleteProductAsync(id, GetOptionalUserId(), cancellationToken);
+        await _productService.DeleteProductAsync(id, GetUserIdFromToken(), cancellationToken);
         return NoContent();
     }
 
@@ -106,14 +110,19 @@ public sealed class ProductsController : ControllerBase
         [FromBody] UpdateStockRequest request,
         CancellationToken cancellationToken)
     {
-        var updated = await _productService.AdjustStockAsync(id, request, GetOptionalUserId(), cancellationToken);
+        var updated = await _productService.AdjustStockAsync(id, request, GetUserIdFromToken(), cancellationToken);
         return Ok(updated);
     }
 
-    private Guid GetOptionalUserId()
+    private Guid GetUserIdFromToken()
     {
         var userIdValue = User.FindFirstValue("sub")
             ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
-        return Guid.TryParse(userIdValue, out var id) ? id : throw new UnauthorizedException("Invalid user claim.");
+        if (!Guid.TryParse(userIdValue, out var id) || id == Guid.Empty)
+        {
+            throw new UnauthorizedException("Authenticated user identifier claim is missing or invalid.");
+        }
+
+        return id;
     }
 }

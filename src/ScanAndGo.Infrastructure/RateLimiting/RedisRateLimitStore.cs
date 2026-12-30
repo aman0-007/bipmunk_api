@@ -1,9 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace ScanAndGo.Infrastructure.RateLimiting;
 
-public sealed record RateLimitDecision(bool Allowed, long Remaining, int RetryAfterSeconds);
+public sealed record RateLimitDecision(bool Allowed, long Remaining, int RetryAfterSeconds, bool FailedOpen = false);
 
 public interface IRedisRateLimitStore
 {
@@ -17,7 +19,7 @@ public interface IRedisRateLimitStore
 
 public sealed class RedisRateLimitStore : IRedisRateLimitStore
 {
-    // Atomic fixed-window counter with expiry and PTTL in one round-trip.
+    // Atomic fixed-window counter with bucket-aligned expiry and PTTL in one round-trip.
     private const string LuaScript = """
         local current = redis.call('INCR', KEYS[1])
         if current == 1 then
@@ -47,21 +49,32 @@ public sealed class RedisRateLimitStore : IRedisRateLimitStore
         TimeSpan window,
         CancellationToken cancellationToken = default)
     {
+        var windowMs = (long)window.TotalMilliseconds;
+        if (windowMs <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(window), "Rate limit window must be at least 1 millisecond.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
         try
         {
             var db = _redis.GetDatabase();
-            var windowMs = (long)window.TotalMilliseconds;
-            var bucket = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / windowMs;
-            var key = new RedisKey($"scanandgo:rl:{policyName}:{partitionKey}:{bucket}");
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var bucket = nowMs / windowMs;
+            var remainingMs = Math.Max(1L, windowMs - (nowMs % windowMs));
+            var safePartition = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(partitionKey)))[..32].ToLowerInvariant();
+            var key = new RedisKey($"scanandgo:rl:{policyName}:{safePartition}:{bucket}");
 
             var result = (RedisResult[]?)await db.ScriptEvaluateAsync(
                 LuaScript,
                 [key],
-                [windowMs]);
+                [remainingMs]);
 
             if (result is null || result.Length < 2)
             {
-                return new RateLimitDecision(true, permitLimit, 0);
+                _logger.LogWarning("Redis rate limiter returned unexpected script result for policy {Policy}; failing open.", policyName);
+                return new RateLimitDecision(true, permitLimit, 0, FailedOpen: true);
             }
 
             var count = (long)result[0];
@@ -73,7 +86,7 @@ public sealed class RedisRateLimitStore : IRedisRateLimitStore
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Redis rate limiter failed for policy {Policy}; failing open to avoid outage.", policyName);
-            return new RateLimitDecision(true, permitLimit, 0);
+            return new RateLimitDecision(true, permitLimit, 0, FailedOpen: true);
         }
     }
 }

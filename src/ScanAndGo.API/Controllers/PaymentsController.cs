@@ -26,9 +26,11 @@ public sealed class PaymentsController : ControllerBase
     [Authorize]
     [EnableRateLimiting("checkout")]
     [ProducesResponseType<PaymentIntentDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<PaymentIntentDto>> CreatePaymentIntent(
         Guid orderId,
         CancellationToken cancellationToken)
@@ -41,11 +43,14 @@ public sealed class PaymentsController : ControllerBase
 
     [HttpPost("payments/webhook")]
     [AllowAnonymous]
+    [EnableRateLimiting("webhook")]
     [ProducesResponseType<PaymentWebhookResult>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<PaymentWebhookResult>> HandleWebhook(
         [FromHeader(Name = "X-Payment-Timestamp")] string? timestampHeader,
         [FromHeader(Name = "X-Payment-Signature")] string? signatureHeader,
@@ -53,7 +58,10 @@ public sealed class PaymentsController : ControllerBase
     {
         if (Request.ContentLength is > MaxWebhookBodyBytes)
         {
-            throw new ValidationException("Payment webhook payload exceeds maximum allowed size.");
+            return Problem(
+                statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: "Payload Too Large",
+                detail: "Payment webhook payload exceeds maximum allowed size.");
         }
 
         using var memoryStream = new MemoryStream();
@@ -63,7 +71,10 @@ public sealed class PaymentsController : ControllerBase
         {
             if (memoryStream.Length + bytesRead > MaxWebhookBodyBytes)
             {
-                throw new ValidationException("Payment webhook payload exceeds maximum allowed size.");
+                return Problem(
+                    statusCode: StatusCodes.Status413PayloadTooLarge,
+                    title: "Payload Too Large",
+                    detail: "Payment webhook payload exceeds maximum allowed size.");
             }
 
             memoryStream.Write(buffer, 0, bytesRead);
@@ -85,8 +96,11 @@ public sealed class PaymentsController : ControllerBase
     [Authorize]
     [EnableRateLimiting("checkout")]
     [ProducesResponseType<PaymentWebhookResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<PaymentWebhookResult>> SimulateDummyPayment(
         [FromBody] SimulatePaymentRequest request,
         CancellationToken cancellationToken)

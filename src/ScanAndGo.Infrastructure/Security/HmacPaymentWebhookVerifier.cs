@@ -31,7 +31,9 @@ public sealed class HmacPaymentWebhookVerifier : IPaymentWebhookVerifier
             return false;
         }
 
-        if (!long.TryParse(timestampHeader.Trim(), out var unixSeconds))
+        if (!long.TryParse(timestampHeader.Trim(), out var unixSeconds) ||
+            unixSeconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() ||
+            unixSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
         {
             return false;
         }

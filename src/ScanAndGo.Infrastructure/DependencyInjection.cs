@@ -25,17 +25,19 @@ public static class DependencyInjection
         var redisConnection = configuration["Redis:ConnectionString"];
         if (!string.IsNullOrWhiteSpace(redisConnection))
         {
-            services.AddStackExchangeRedisCache(options =>
-            {
-                options.Configuration = redisConnection;
-                options.InstanceName = "scanandgo:";
-            });
             services.AddSingleton<IConnectionMultiplexer>(_ =>
             {
                 var configOptions = ConfigurationOptions.Parse(redisConnection);
                 configOptions.AbortOnConnectFail = false;
                 return ConnectionMultiplexer.Connect(configOptions);
             });
+            services.AddStackExchangeRedisCache(_ => { });
+            services.AddOptions<Microsoft.Extensions.Caching.StackExchangeRedis.RedisCacheOptions>()
+                .Configure<IConnectionMultiplexer>((options, multiplexer) =>
+                {
+                    options.InstanceName = "scanandgo:";
+                    options.ConnectionMultiplexerFactory = () => Task.FromResult(multiplexer);
+                });
             services.AddSingleton<IProductCache, RedisProductCache>();
             services.AddSingleton<ISessionRevocationStore, RedisSessionRevocationStore>();
             services.AddSingleton<IRedisRateLimitStore, RedisRateLimitStore>();
@@ -54,11 +56,17 @@ public static class DependencyInjection
         services.AddOptions<PaymentOptions>()
             .Bind(configuration.GetSection(PaymentOptions.SectionName))
             .ValidateDataAnnotations()
+            .Validate(
+                o => string.IsNullOrEmpty(o.WebhookSecret) || System.Text.Encoding.UTF8.GetByteCount(o.WebhookSecret) >= 32,
+                "Payment:WebhookSecret must be at least 32 UTF-8 bytes when configured.")
             .ValidateOnStart();
 
         services.AddOptions<ExitPassOptions>()
             .Bind(configuration.GetSection(ExitPassOptions.SectionName))
             .ValidateDataAnnotations()
+            .Validate(
+                o => string.IsNullOrEmpty(o.Secret) || System.Text.Encoding.UTF8.GetByteCount(o.Secret) >= 32,
+                "ExitPass:Secret must be at least 32 UTF-8 bytes when configured.")
             .ValidateOnStart();
 
         services.AddOptions<PricingOptions>()

@@ -207,8 +207,14 @@ public sealed class AuthService : IAuthService
             throw new ValidationException("Refresh token is required.");
         }
 
+        var trimmedToken = request.RefreshToken.Trim();
+        if (trimmedToken.Length > 256)
+        {
+            throw new ValidationException("Refresh token must not exceed 256 characters.");
+        }
+
         var now = DateTimeOffset.UtcNow;
-        var currentHash = OpaqueTokenHelper.ComputeSha256Hex(request.RefreshToken.Trim());
+        var currentHash = OpaqueTokenHelper.ComputeSha256Hex(trimmedToken);
         var newRawRefreshToken = OpaqueTokenHelper.GenerateToken();
         var newHash = OpaqueTokenHelper.ComputeSha256Hex(newRawRefreshToken);
         var newExpiresAt = now.Add(RefreshTokenLifetime);
@@ -263,7 +269,13 @@ public sealed class AuthService : IAuthService
             throw new ValidationException("Refresh token is required.");
         }
 
-        var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(request.RefreshToken.Trim());
+        var trimmedToken = request.RefreshToken.Trim();
+        if (trimmedToken.Length > 256)
+        {
+            throw new ValidationException("Refresh token must not exceed 256 characters.");
+        }
+
+        var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(trimmedToken);
         await _refreshTokenRepository.RevokeByHashAsync(tokenHash, DateTimeOffset.UtcNow, cancellationToken);
     }
 
@@ -275,8 +287,8 @@ public sealed class AuthService : IAuthService
         }
 
         var now = DateTimeOffset.UtcNow;
-        await _refreshTokenRepository.RevokeAllForUserAsync(userId, now, cancellationToken);
         var newVersion = await _userRepository.IncrementTokenVersionAsync(userId, cancellationToken);
+        await _refreshTokenRepository.RevokeAllForUserAsync(userId, now, cancellationToken);
         await _sessionRevocationStore.SetTokenVersionAsync(userId, newVersion, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
@@ -299,7 +311,7 @@ public sealed class AuthService : IAuthService
 
         var normalizedEmail = NormalizeAndValidateEmail(request.Email);
         var user = await _userRepository.GetByEmailAsync(normalizedEmail, cancellationToken);
-        if (user is not null)
+        if (user is not null && !user.Email.EndsWith("@anonymized.local", StringComparison.OrdinalIgnoreCase))
         {
             var rawToken = OpaqueTokenHelper.GenerateToken();
             var expiresAt = DateTimeOffset.UtcNow.Add(PasswordResetLifetime);
@@ -309,7 +321,14 @@ public sealed class AuthService : IAuthService
                 expiresAt,
                 cancellationToken);
 
-            await _emailSender.SendPasswordResetAsync(user.Email, rawToken, expiresAt, cancellationToken);
+            try
+            {
+                await _emailSender.SendPasswordResetAsync(user.Email, rawToken, expiresAt, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to dispatch password reset email for UserId {UserId}.", user.Id);
+            }
 
             await _auditLogRepository.AppendAsync(new AuditLogEntry(
                 user.Id,
@@ -329,10 +348,16 @@ public sealed class AuthService : IAuthService
             throw new ValidationException("Reset token is required.");
         }
 
+        var trimmedToken = request.Token.Trim();
+        if (trimmedToken.Length > 256)
+        {
+            throw new ValidationException("Reset token must not exceed 256 characters.");
+        }
+
         ValidatePassword(request.NewPassword, requireMinimumLength: true);
 
         var newHash = _passwordHasher.Hash(request.NewPassword);
-        var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(request.Token.Trim());
+        var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(trimmedToken);
         var result = await _passwordResetTokenRepository.ConsumeAndResetPasswordAsync(
             tokenHash, newHash, DateTimeOffset.UtcNow, cancellationToken);
 
@@ -381,15 +406,30 @@ public sealed class AuthService : IAuthService
             throw new NotFoundException("User account was not found.");
         }
 
-        if (!_passwordHasher.Verify(request.CurrentPassword, user.PasswordHash))
+        var now = DateTimeOffset.UtcNow;
+        if (user.LockoutUntil is not null && user.LockoutUntil > now)
         {
             _metrics.RecordAuthFailure();
+            throw new LockedException("Account is temporarily locked due to too many failed attempts.");
+        }
+
+        if (!_passwordHasher.Verify(request.CurrentPassword, user.PasswordHash))
+        {
+            await _userRepository.RecordFailedLoginAsync(user.Id, MaxFailedAttempts, LockoutDuration, now, cancellationToken);
+            _metrics.RecordAuthFailure();
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                userId,
+                "auth.password_change_failed",
+                "User",
+                userId.ToString(),
+                new { Reason = "invalid_current_password" },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
             throw new UnauthorizedException("Current password is incorrect.");
         }
 
         var newHash = _passwordHasher.Hash(request.NewPassword);
         var newVersion = await _userRepository.UpdatePasswordAndRevokeSessionsAsync(
-            userId, newHash, DateTimeOffset.UtcNow, cancellationToken);
+            userId, newHash, now, cancellationToken);
 
         await _sessionRevocationStore.SetTokenVersionAsync(userId, newVersion, cancellationToken);
 

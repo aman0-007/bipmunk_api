@@ -29,7 +29,8 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             NotFoundException ex => (StatusCodes.Status404NotFound, "Not Found", ex.Message),
             ConflictException ex => (StatusCodes.Status409Conflict, "Conflict", ex.Message),
             LockedException ex => (StatusCodes.Status423Locked, "Account Locked", ex.Message),
-            OperationCanceledException => (499, "Request Cancelled", "The request was cancelled by the client."),
+            OperationCanceledException when httpContext.RequestAborted.IsCancellationRequested
+                => (499, "Request Cancelled", "The request was cancelled by the client."),
             _ => (
                 StatusCodes.Status500InternalServerError,
                 "Internal Server Error",
@@ -56,6 +57,11 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
 
         httpContext.Response.StatusCode = statusCode;
 
+        if (statusCode == 499 && httpContext.RequestAborted.IsCancellationRequested)
+        {
+            return true;
+        }
+
         var problemDetails = new ProblemDetails
         {
             Status = statusCode,
@@ -65,7 +71,11 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         };
         problemDetails.Extensions["traceId"] = httpContext.TraceIdentifier;
 
-        await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
+        await httpContext.Response.WriteAsJsonAsync(
+            problemDetails,
+            options: null,
+            contentType: "application/problem+json",
+            cancellationToken: cancellationToken);
         return true;
     }
 }

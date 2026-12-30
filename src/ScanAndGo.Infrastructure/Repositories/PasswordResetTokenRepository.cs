@@ -42,6 +42,32 @@ public sealed class PasswordResetTokenRepository : IPasswordResetTokenRepository
 
         try
         {
+            // First look up UserId without locking PasswordResetTokens so we can lock Users -> RefreshTokens -> PasswordResetTokens
+            // in the same order as UserRepository.AnonymizeAsync and avoid cross-table deadlocks.
+            var userId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
+                "SELECT UserId FROM PasswordResetTokens WHERE TokenHash = @TokenHash;",
+                new { TokenHash = tokenHash },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            if (userId is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new PasswordResetConsumeResult(false, Guid.Empty, 0);
+            }
+
+            var lockedUser = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition(
+                "SELECT Id FROM Users WHERE Id = @UserId FOR UPDATE;",
+                new { UserId = userId.Value },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            if (lockedUser is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new PasswordResetConsumeResult(false, Guid.Empty, 0);
+            }
+
             const string selectSql = """
                 SELECT Id, UserId, ExpiresAt, UsedAt
                 FROM PasswordResetTokens
@@ -57,13 +83,6 @@ public sealed class PasswordResetTokenRepository : IPasswordResetTokenRepository
                 await transaction.CommitAsync(cancellationToken);
                 return new PasswordResetConsumeResult(false, Guid.Empty, 0);
             }
-
-            // Mark all active reset tokens for this user as used.
-            await connection.ExecuteAsync(new CommandDefinition(
-                "UPDATE PasswordResetTokens SET UsedAt = @Now WHERE UserId = @UserId AND UsedAt IS NULL;",
-                new { row.UserId, Now = nowUtc.ToUniversalTime() },
-                transaction,
-                cancellationToken: cancellationToken));
 
             // Update password, clear lockout, and bump TokenVersion to invalidate existing JWTs.
             const string updateUserSql = """
@@ -89,12 +108,26 @@ public sealed class PasswordResetTokenRepository : IPasswordResetTokenRepository
                 transaction,
                 cancellationToken: cancellationToken));
 
+            // Mark all active reset tokens for this user as used.
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE PasswordResetTokens SET UsedAt = @Now WHERE UserId = @UserId AND UsedAt IS NULL;",
+                new { row.UserId, Now = nowUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
             await transaction.CommitAsync(cancellationToken);
             return new PasswordResetConsumeResult(true, row.UserId, newTokenVersion);
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // Preserve original exception.
+            }
             throw;
         }
     }

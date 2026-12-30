@@ -7,10 +7,16 @@ public static class ForwardedHeadersConfigurator
 {
     public static ForwardedHeadersOptions BuildOptions(IConfiguration configuration)
     {
+        var forwardLimit = configuration.GetValue("ForwardedHeaders:ForwardLimit", 1);
+        if (forwardLimit < 1)
+        {
+            throw new InvalidOperationException("ForwardedHeaders:ForwardLimit must be at least 1.");
+        }
+
         var options = new ForwardedHeadersOptions
         {
             ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
-            ForwardLimit = configuration.GetValue("ForwardedHeaders:ForwardLimit", 1)
+            ForwardLimit = forwardLimit
         };
 
         var knownProxies = configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];

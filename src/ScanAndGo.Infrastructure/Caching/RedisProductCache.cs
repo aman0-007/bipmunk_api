@@ -62,5 +62,5 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    private static string BuildKey(string barcode) => $"scanandgo:product:barcode:{barcode}";
+    private static string BuildKey(string barcode) => $"product:barcode:{barcode}";
 }

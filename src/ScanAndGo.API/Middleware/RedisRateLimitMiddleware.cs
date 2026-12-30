@@ -11,12 +11,13 @@ namespace ScanAndGo.API.Middleware;
 /// </summary>
 public sealed class RedisRateLimitMiddleware
 {
-    private static readonly Dictionary<string, (int PermitLimit, TimeSpan Window, bool PerUser)> Policies =
-        new(StringComparer.OrdinalIgnoreCase)
+    public static readonly IReadOnlyDictionary<string, (int PermitLimit, TimeSpan Window, bool PerUser)> Policies =
+        new Dictionary<string, (int PermitLimit, TimeSpan Window, bool PerUser)>(StringComparer.OrdinalIgnoreCase)
         {
             ["auth"] = (10, TimeSpan.FromMinutes(1), false),
             ["password-reset"] = (5, TimeSpan.FromMinutes(1), false),
-            ["checkout"] = (20, TimeSpan.FromMinutes(1), true)
+            ["checkout"] = (20, TimeSpan.FromMinutes(1), true),
+            ["webhook"] = (120, TimeSpan.FromMinutes(1), false)
         };
 
     private readonly RequestDelegate _next;
@@ -60,8 +61,11 @@ public sealed class RedisRateLimitMiddleware
             policy.Window,
             context.RequestAborted);
 
-        context.Response.Headers["X-RateLimit-Limit"] = policy.PermitLimit.ToString();
-        context.Response.Headers["X-RateLimit-Remaining"] = decision.Remaining.ToString();
+        if (!decision.FailedOpen)
+        {
+            context.Response.Headers["X-RateLimit-Limit"] = policy.PermitLimit.ToString();
+            context.Response.Headers["X-RateLimit-Remaining"] = decision.Remaining.ToString();
+        }
 
         if (!decision.Allowed)
         {
@@ -76,7 +80,11 @@ public sealed class RedisRateLimitMiddleware
                 Instance = context.Request.Path
             };
             problem.Extensions["traceId"] = context.TraceIdentifier;
-            await context.Response.WriteAsJsonAsync(problem, context.RequestAborted);
+            await context.Response.WriteAsJsonAsync(
+                problem,
+                options: null,
+                contentType: "application/problem+json",
+                cancellationToken: context.RequestAborted);
             return;
         }
 

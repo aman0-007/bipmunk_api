@@ -20,8 +20,8 @@ docker compose --profile seed run --rm seeder
 
 Optional profiles:
 - `--profile redis` — Redis 7 for distributed cache, session revocation & atomic rate limiting (set `REDIS_CONNECTION_STRING=redis:6379`).
-- `--profile tls` — Caddy 2 automatic HTTPS/Let's Encrypt terminator (set `DOMAIN`).
-- `--profile proxy` — Unprivileged Nginx reverse proxy (`172.28.0.10`, trusted via `TRUSTED_PROXY_CIDR`).
+- `--profile tls` — Caddy 2 automatic HTTPS/Let's Encrypt terminator (set `DOMAIN`, update `ALLOWED_HOSTS` to include `${DOMAIN}`, and set `FRONTEND_ORIGIN`).
+- `--profile proxy` — Unprivileged Nginx reverse proxy (`172.28.0.10`, explicitly trusted via `TRUSTED_PROXY_IP_NGINX`).
 - `--profile frontend` — Attaches sibling [`aman0-007/swiftscan`](https://github.com/aman0-007/swiftscan) repo (`FRONTEND_BUILD_CONTEXT=../swiftscan`).
 
 ## Local Development & CI Tests
@@ -41,17 +41,22 @@ To regenerate `docs/openapi.json` after changing endpoints or DTOs:
 
 ```bash
 dotnet build src/ScanAndGo.API/ScanAndGo.API.csproj -c Release -warnaserror
-ASPNETCORE_ENVIRONMENT=Development \
-ASPNETCORE_URLS=http://127.0.0.1:5099 \
-HttpsRedirection__Enabled=false \
-OrderExpiry__Enabled=false \
-ConnectionStrings__DefaultConnection="Host=127.0.0.1;Database=docs_export_only;Username=none;Password=none" \
-Jwt__Key="docs_export_dummy_key_not_a_real_secret_0123456789" \
-Jwt__Issuer="ScanAndGoApi" \
-Jwt__Audience="ScanAndGoApp" \
-dotnet src/ScanAndGo.API/bin/Release/net10.0/ScanAndGo.API.dll &
-PID=$!
-sleep 2 && curl -sf http://127.0.0.1:5099/swagger/v1/swagger.json -o docs/openapi.json
-kill $PID
+(
+  ASPNETCORE_ENVIRONMENT=Development \
+  ASPNETCORE_URLS=http://127.0.0.1:5099 \
+  HttpsRedirection__Enabled=false \
+  OrderExpiry__Enabled=false \
+  ConnectionStrings__DefaultConnection="Host=127.0.0.1;Database=docs_export_only;Username=none;Password=none" \
+  Jwt__Key="docs_export_dummy_key_not_a_real_secret_0123456789" \
+  Jwt__Issuer="ScanAndGoApi" \
+  Jwt__Audience="ScanAndGoApp" \
+  dotnet src/ScanAndGo.API/bin/Release/net10.0/ScanAndGo.API.dll &
+  PID=$!
+  trap 'kill $PID 2>/dev/null || true; wait $PID 2>/dev/null || true' EXIT
+  for i in $(seq 1 30); do
+    curl -sf http://127.0.0.1:5099/swagger/v1/swagger.json -o docs/openapi.json && break
+    sleep 0.5
+  done
+)
 ```
 

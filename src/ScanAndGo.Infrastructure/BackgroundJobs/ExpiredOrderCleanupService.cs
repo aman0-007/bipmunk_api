@@ -57,26 +57,27 @@ public sealed class ExpiredOrderCleanupService : BackgroundService
     {
         using var scope = _scopeFactory.CreateScope();
         var orderRepository = scope.ServiceProvider.GetRequiredService<IOrderRepository>();
-        var auditLogRepository = scope.ServiceProvider.GetRequiredService<IAuditLogRepository>();
 
         var cutoff = DateTimeOffset.UtcNow.AddMinutes(-_options.ExpiryMinutes);
-        var result = await orderRepository.ExpireAbandonedOrdersAsync(cutoff, _options.BatchSize, cancellationToken);
+        var totalExpired = 0;
+        const int maxBatchesPerTick = 10;
 
-        foreach (var orderId in result.ExpiredOrderIds)
+        for (var batch = 0; batch < maxBatchesPerTick; batch++)
         {
-            await auditLogRepository.AppendAsync(new AuditLogEntry(
-                null,
-                "order.expired_abandoned",
-                "Order",
-                orderId.ToString(),
-                new { CutoffUtc = cutoff }), cancellationToken);
+            var result = await orderRepository.ExpireAbandonedOrdersAsync(cutoff, _options.BatchSize, cancellationToken);
+            totalExpired += result.ExpiredOrderIds.Count;
+
+            if (result.ExpiredOrderIds.Count < _options.BatchSize)
+            {
+                break;
+            }
         }
 
-        if (result.ExpiredOrderIds.Count > 0)
+        if (totalExpired > 0)
         {
-            _logger.LogInformation("Expired and restocked {Count} abandoned pending orders.", result.ExpiredOrderIds.Count);
+            _logger.LogInformation("Expired and restocked {Count} abandoned pending orders.", totalExpired);
         }
 
-        return result.ExpiredOrderIds.Count;
+        return totalExpired;
     }
 }

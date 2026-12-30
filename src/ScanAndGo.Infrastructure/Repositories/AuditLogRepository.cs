@@ -63,7 +63,7 @@ public sealed class AuditLogRepository : IAuditLogRepository
             LIMIT @Limit OFFSET @Offset;
             """;
 
-        var offset = (page - 1) * pageSize;
+        var offset = (long)(page - 1) * pageSize;
         parameters.Add("Limit", pageSize);
         parameters.Add("Offset", offset);
 

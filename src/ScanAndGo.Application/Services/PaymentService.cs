@@ -73,7 +73,7 @@ public sealed class PaymentService : IPaymentService
             throw new NotFoundException("Order was not found.");
         }
 
-        if (order.Status is OrderStatuses.Cancelled or OrderStatuses.Refunded)
+        if (order.Status is OrderStatuses.Completed or OrderStatuses.Cancelled or OrderStatuses.Refunded)
         {
             throw new ConflictException($"Cannot initiate payment for an order with status '{order.Status}'.");
         }
@@ -97,6 +97,11 @@ public sealed class PaymentService : IPaymentService
             throw new NotFoundException("Order was not found.");
         }
 
+        if (!string.Equals(intent.Status, OrderStatuses.Pending, StringComparison.Ordinal))
+        {
+            throw new ConflictException($"Cannot initiate payment for an order with status '{intent.Status}'.");
+        }
+
         var minorUnits = (long)Math.Round(intent.Amount * 100m, 0, MidpointRounding.AwayFromZero);
         var providerPaymentId = string.IsNullOrEmpty(intent.ProviderPaymentId)
             ? gatewayOrder.ProviderPaymentId
@@ -105,8 +110,10 @@ public sealed class PaymentService : IPaymentService
         return intent with
         {
             ProviderPaymentId = providerPaymentId,
-            ClientSecret = $"{providerPaymentId}_secret_{candidateRef}",
-            CheckoutUrl = gatewayOrder.CheckoutUrl,
+            ClientSecret = $"{providerPaymentId}_secret_{intent.PaymentReference}",
+            CheckoutUrl = string.Equals(intent.PaymentReference, candidateRef, StringComparison.Ordinal)
+                ? gatewayOrder.CheckoutUrl
+                : string.Empty,
             AmountMinorUnits = minorUnits
         };
     }
@@ -124,9 +131,26 @@ public sealed class PaymentService : IPaymentService
         }
 
         PaymentWebhookEvent? webhookEvent;
+        bool hasAmountProperty = false;
         try
         {
-            webhookEvent = JsonSerializer.Deserialize<PaymentWebhookEvent>(rawBody.Span, SerializerOptions);
+            using var doc = JsonDocument.Parse(rawBody);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new ValidationException("Malformed payment webhook payload.");
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "amount", StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.Number)
+                {
+                    hasAmountProperty = true;
+                    break;
+                }
+            }
+
+            webhookEvent = doc.RootElement.Deserialize<PaymentWebhookEvent>(SerializerOptions);
         }
         catch (JsonException)
         {
@@ -148,14 +172,33 @@ public sealed class PaymentService : IPaymentService
         }
 
         var eventId = string.IsNullOrWhiteSpace(webhookEvent.EventId) ? null : webhookEvent.EventId.Trim();
+        if (eventId is { Length: > 128 })
+        {
+            throw new ValidationException("Payment webhook eventId must not exceed 128 characters.");
+        }
+
         var provider = string.IsNullOrWhiteSpace(webhookEvent.Provider)
             ? _gatewayClient.ProviderName
             : webhookEvent.Provider.Trim().ToLowerInvariant();
+        if (provider.Length > 32)
+        {
+            throw new ValidationException("Payment provider must not exceed 32 characters.");
+        }
+
+        if (webhookEvent.ProviderPaymentId is { Length: > 128 })
+        {
+            throw new ValidationException("Provider payment ID must not exceed 128 characters.");
+        }
 
         PaymentTransitionResult transition;
         switch (eventType)
         {
             case EventSucceeded:
+                if (!hasAmountProperty)
+                {
+                    throw new ValidationException("Payment amount is required for payment.succeeded events.");
+                }
+
                 if (webhookEvent.Amount < 0)
                 {
                     throw new ValidationException("Payment amount cannot be negative.");
@@ -182,6 +225,7 @@ public sealed class PaymentService : IPaymentService
                     paymentRef,
                     eventId,
                     provider,
+                    eventType,
                     cancellationToken);
                 break;
 
@@ -226,6 +270,21 @@ public sealed class PaymentService : IPaymentService
                 new { PaymentReference = paymentRef, Provider = provider, EventId = eventId, NewStatus = transition.OrderStatus },
                 _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
         }
+        else if (eventType == EventSucceeded &&
+                 transition.OrderStatus is OrderStatuses.Cancelled or OrderStatuses.Refunded)
+        {
+            _metrics.RecordPaymentFailed();
+            _logger.LogCritical(
+                "Captured payment.succeeded webhook received for Order {OrderId} already in terminal status {Status} (ref={PaymentReference}, eventId={EventId}). Manual reconciliation/refund required.",
+                transition.OrderId, transition.OrderStatus, paymentRef, eventId);
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                null,
+                "payment.succeeded_after_cancel",
+                "Order",
+                transition.OrderId.ToString(),
+                new { PaymentReference = paymentRef, Provider = provider, EventId = eventId, CurrentStatus = transition.OrderStatus },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+        }
 
         return new PaymentWebhookResult(
             transition.OrderStatus,
@@ -240,9 +299,20 @@ public sealed class PaymentService : IPaymentService
         Guid adminUserId,
         CancellationToken cancellationToken = default)
     {
+        if (adminUserId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
         if (orderId == Guid.Empty)
         {
             throw new ValidationException("A valid order ID is required.");
+        }
+
+        var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "requested_by_admin" : request!.Reason.Trim();
+        if (reason.Length > 255)
+        {
+            throw new ValidationException("Refund reason must not exceed 255 characters.");
         }
 
         var order = await _orderRepository.GetByIdAsync(orderId, adminUserId, isAdmin: true, cancellationToken);
@@ -256,12 +326,44 @@ public sealed class PaymentService : IPaymentService
             throw new ConflictException($"Only completed orders can be refunded (current status: '{order.Status}').");
         }
 
-        var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "requested_by_admin" : request!.Reason.Trim();
         var restock = request?.Restock ?? true;
-        var providerPaymentId = order.ProviderPaymentId ?? order.PaymentReference ?? order.Id.ToString("N");
+        if (restock && order.ExitedAt is not null)
+        {
+            throw new ConflictException("Cannot restock items for an order that has already exited the store. Set restock=false to issue a refund without restocking.");
+        }
 
-        var gatewayRefund = await _gatewayClient.RefundPaymentAsync(
-            providerPaymentId, order.TotalAmount, DefaultCurrency, reason, cancellationToken);
+        var providerPaymentId = order.ProviderPaymentId ?? order.PaymentReference;
+        if (string.IsNullOrWhiteSpace(providerPaymentId))
+        {
+            throw new ConflictException("Order does not have an associated payment reference to refund.");
+        }
+
+        // Atomically claim the order before invoking the external payment gateway to prevent concurrent double refunds.
+        var claimRef = $"pending:{Guid.NewGuid():N}";
+        var claimed = await _orderRepository.TryClaimOrderForRefundAsync(order.Id, claimRef, cancellationToken);
+        if (!claimed)
+        {
+            throw new ConflictException("A refund is already in progress or has already been processed for this order.");
+        }
+
+        GatewayRefundResult gatewayRefund;
+        try
+        {
+            gatewayRefund = await _gatewayClient.RefundPaymentAsync(
+                providerPaymentId, order.TotalAmount, DefaultCurrency, reason, cancellationToken);
+        }
+        catch
+        {
+            await _orderRepository.ReleaseRefundClaimAsync(order.Id, claimRef, CancellationToken.None);
+            throw;
+        }
+
+        if (string.IsNullOrWhiteSpace(gatewayRefund.Status) ||
+            gatewayRefund.Status.ToLowerInvariant() is not ("succeeded" or "completed" or "processed"))
+        {
+            await _orderRepository.ReleaseRefundClaimAsync(order.Id, claimRef, CancellationToken.None);
+            throw new ConflictException($"Payment gateway did not complete the refund (status: '{gatewayRefund.Status}').");
+        }
 
         var refundedAt = DateTimeOffset.UtcNow;
         var transition = await _orderRepository.MarkOrderRefundedAsync(
@@ -299,6 +401,11 @@ public sealed class PaymentService : IPaymentService
         bool isAdmin,
         CancellationToken cancellationToken = default)
     {
+        if (userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
         if (_paymentSettings?.EnableDummySimulator != true)
         {
             throw new NotFoundException("Dummy payment simulator is disabled.");
@@ -307,6 +414,17 @@ public sealed class PaymentService : IPaymentService
         if (request is null || string.IsNullOrWhiteSpace(request.PaymentReference))
         {
             throw new ValidationException("PaymentReference is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Outcome))
+        {
+            throw new ValidationException("Outcome is required.");
+        }
+
+        var outcome = request.Outcome.Trim().ToLowerInvariant();
+        if (outcome is not (EventSucceeded or EventFailed or EventCancelled))
+        {
+            throw new ValidationException($"Unsupported simulated outcome '{outcome}'.");
         }
 
         var secret = _paymentSettings.WebhookSecret;
@@ -326,7 +444,7 @@ public sealed class PaymentService : IPaymentService
         {
             EventId = $"evt_dummy_{Guid.NewGuid():N}",
             Provider = _gatewayClient.ProviderName,
-            EventType = request.Outcome.Trim().ToLowerInvariant(),
+            EventType = outcome,
             PaymentReference = order.PaymentReference!,
             ProviderPaymentId = order.ProviderPaymentId,
             Amount = request.OverrideAmount ?? order.TotalAmount,

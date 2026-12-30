@@ -1,5 +1,5 @@
 # Automatic HTTPS (Let's Encrypt in production for a real domain, or local TLS for localhost).
-# Set DOMAIN=api.yourdomain.com in .env for automatic public TLS certificates.
+# Set DOMAIN=api.yourdomain.com, ALLOWED_HOSTS=api.yourdomain.com;api;localhost, and FRONTEND_ORIGIN in .env.
 
 {$DOMAIN:localhost} {
     encode zstd gzip
@@ -14,7 +14,7 @@
     }
 
     request_body {
-        max_size 2MB
+        max_size 1MB
     }
 
     handle /api/* {

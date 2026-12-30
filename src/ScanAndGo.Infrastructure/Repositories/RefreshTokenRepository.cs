@@ -131,7 +131,14 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // Preserve original exception.
+            }
             throw;
         }
     }

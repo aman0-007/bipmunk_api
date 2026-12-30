@@ -13,6 +13,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using ScanAndGo.API.HealthChecks;
 using ScanAndGo.API.Middleware;
+using ScanAndGo.API.Swagger;
 using ScanAndGo.Application;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Infrastructure;
@@ -26,7 +27,7 @@ var builder = WebApplication.CreateBuilder(args);
 // File names use double-underscore syntax, e.g. Jwt__Key, ConnectionStrings__DefaultConnection.
 if (Directory.Exists("/run/secrets"))
 {
-    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true, reloadOnChange: true);
+    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true, reloadOnChange: false);
 }
 
 // 1. Kestrel & graceful shutdown hardening
@@ -58,24 +59,25 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 // 4. OpenTelemetry tracing & metrics (exports via OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set)
-var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+var otlpEndpointRaw = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+Uri? otlpEndpoint = Uri.TryCreate(otlpEndpointRaw, UriKind.Absolute, out var parsedOtlpUri) ? parsedOtlpUri : null;
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("ScanAndGo.API"))
     .WithTracing(tracing =>
     {
         tracing.AddAspNetCoreInstrumentation();
-        if (!string.IsNullOrWhiteSpace(otlpEndpoint))
+        if (otlpEndpoint is not null)
         {
-            tracing.AddOtlpExporter();
+            tracing.AddOtlpExporter(options => options.Endpoint = otlpEndpoint);
         }
     })
     .WithMetrics(metrics =>
     {
         metrics.AddAspNetCoreInstrumentation();
         metrics.AddMeter(ScanAndGoMetrics.MeterName);
-        if (!string.IsNullOrWhiteSpace(otlpEndpoint))
+        if (otlpEndpoint is not null)
         {
-            metrics.AddOtlpExporter();
+            metrics.AddOtlpExporter(options => options.Endpoint = otlpEndpoint);
         }
     });
 
@@ -99,7 +101,7 @@ builder.Services.AddCors(options =>
         {
             policy.WithOrigins(allowedOrigins)
                 .WithHeaders("Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-ID")
-                .WithExposedHeaders("X-Correlation-ID")
+                .WithExposedHeaders("X-Correlation-ID", "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Location")
                 .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
         }
     });
@@ -112,46 +114,50 @@ if (!useRedisRateLimiting)
     builder.Services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-        options.AddPolicy("auth", httpContext =>
-            RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                factory: _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 10,
-                    Window = TimeSpan.FromMinutes(1),
-                    QueueLimit = 0,
-                    AutoReplenishment = true
-                }));
-
-        options.AddPolicy("password-reset", httpContext =>
-            RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                factory: _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 5,
-                    Window = TimeSpan.FromMinutes(1),
-                    QueueLimit = 0,
-                    AutoReplenishment = true
-                }));
-
-        options.AddPolicy("checkout", httpContext =>
+        options.OnRejected = async (context, cancellationToken) =>
         {
-            var userKey = httpContext.User.FindFirstValue("sub")
-                ?? httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                ?? "unknown";
+            var retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retrySpan)
+                ? Math.Max(1, (int)Math.Ceiling(retrySpan.TotalSeconds))
+                : 60;
+            context.HttpContext.Response.Headers.RetryAfter = retryAfter.ToString();
 
-            return RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: userKey,
-                factory: _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 20,
-                    Window = TimeSpan.FromMinutes(1),
-                    QueueLimit = 0,
-                    AutoReplenishment = true
-                });
-        });
+            var problem = new Microsoft.AspNetCore.Mvc.ProblemDetails
+            {
+                Status = StatusCodes.Status429TooManyRequests,
+                Title = "Too Many Requests",
+                Detail = "Rate limit exceeded. Please retry later.",
+                Instance = context.HttpContext.Request.Path
+            };
+            problem.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+            await context.HttpContext.Response.WriteAsJsonAsync(
+                problem,
+                options: null,
+                contentType: "application/problem+json",
+                cancellationToken: cancellationToken);
+        };
+
+        foreach (var (policyName, policyDef) in RedisRateLimitMiddleware.Policies)
+        {
+            options.AddPolicy(policyName, httpContext =>
+            {
+                var partitionKey = policyDef.PerUser
+                    ? httpContext.User.FindFirstValue("sub")
+                      ?? httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                      ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                      ?? "unknown"
+                    : httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: partitionKey,
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = policyDef.PermitLimit,
+                        Window = policyDef.Window,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+        }
     });
 }
 
@@ -273,11 +279,15 @@ builder.Services.AddSwaggerGen(c =>
     {
         [new OpenApiSecuritySchemeReference("Bearer", document)] = []
     });
+
+    c.OperationFilter<AllowAnonymousSecurityOperationFilter>();
 });
 
 var app = builder.Build();
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseCors("ConfiguredOrigins");
 app.UseExceptionHandler();
 
 if (builder.Configuration.GetValue("ForwardedHeaders:Enabled", false))
@@ -299,15 +309,12 @@ else
     app.UseHsts();
 }
 
-app.UseMiddleware<SecurityHeadersMiddleware>();
-
 if (builder.Configuration.GetValue("HttpsRedirection:Enabled", true))
 {
     app.UseHttpsRedirection();
 }
 
 app.UseResponseCompression();
-app.UseCors("ConfiguredOrigins");
 app.UseAuthentication();
 
 if (useRedisRateLimiting)
