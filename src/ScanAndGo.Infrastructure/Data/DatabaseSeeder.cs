@@ -78,8 +78,8 @@ public sealed class DatabaseSeeder
 
                 var users = new[]
                 {
-                    new { Email = adminEmail, PasswordHash = _passwordHasher.Hash(adminPassword), Role = Roles.Admin },
-                    new { Email = shopperEmail, PasswordHash = _passwordHasher.Hash(shopperPassword), Role = Roles.Shopper }
+                    new { Email = adminEmail, PasswordHash = await _passwordHasher.HashAsync(adminPassword, cancellationToken), Role = Roles.Admin },
+                    new { Email = shopperEmail, PasswordHash = await _passwordHasher.HashAsync(shopperPassword, cancellationToken), Role = Roles.Shopper }
                 };
 
                 var insertedUsers = await connection.ExecuteAsync(new CommandDefinition(

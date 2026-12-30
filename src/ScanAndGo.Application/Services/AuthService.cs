@@ -76,7 +76,7 @@ public sealed class AuthService : IAuthService
         var normalizedEmail = NormalizeAndValidateEmail(request.Email);
         ValidatePassword(request.Password, requireMinimumLength: true);
 
-        var passwordHash = _passwordHasher.Hash(request.Password);
+        var passwordHash = await _passwordHasher.HashAsync(request.Password, cancellationToken);
 
         var exists = await _userRepository.ExistsByEmailAsync(normalizedEmail, cancellationToken);
         if (exists)
@@ -126,7 +126,7 @@ public sealed class AuthService : IAuthService
         var user = await _userRepository.GetByEmailAsync(normalizedEmail, cancellationToken);
         if (user is null)
         {
-            _passwordHasher.VerifyDummy(request.Password);
+            await _passwordHasher.VerifyDummyAsync(request.Password, cancellationToken);
             _metrics.RecordAuthFailure();
             await _auditLogRepository.AppendAsync(new AuditLogEntry(
                 null,
@@ -151,7 +151,7 @@ public sealed class AuthService : IAuthService
             throw new LockedException("Account is temporarily locked due to too many failed login attempts.");
         }
 
-        if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
+        if (!await _passwordHasher.VerifyAsync(request.Password, user.PasswordHash, cancellationToken))
         {
             await _userRepository.RecordFailedLoginAsync(user.Id, MaxFailedAttempts, LockoutDuration, now, cancellationToken);
             _metrics.RecordAuthFailure();
@@ -356,7 +356,7 @@ public sealed class AuthService : IAuthService
 
         ValidatePassword(request.NewPassword, requireMinimumLength: true);
 
-        var newHash = _passwordHasher.Hash(request.NewPassword);
+        var newHash = await _passwordHasher.HashAsync(request.NewPassword, cancellationToken);
         var tokenHash = OpaqueTokenHelper.ComputeSha256Hex(trimmedToken);
         var result = await _passwordResetTokenRepository.ConsumeAndResetPasswordAsync(
             tokenHash, newHash, DateTimeOffset.UtcNow, cancellationToken);
@@ -413,7 +413,7 @@ public sealed class AuthService : IAuthService
             throw new LockedException("Account is temporarily locked due to too many failed attempts.");
         }
 
-        if (!_passwordHasher.Verify(request.CurrentPassword, user.PasswordHash))
+        if (!await _passwordHasher.VerifyAsync(request.CurrentPassword, user.PasswordHash, cancellationToken))
         {
             await _userRepository.RecordFailedLoginAsync(user.Id, MaxFailedAttempts, LockoutDuration, now, cancellationToken);
             _metrics.RecordAuthFailure();
@@ -427,7 +427,7 @@ public sealed class AuthService : IAuthService
             throw new UnauthorizedException("Current password is incorrect.");
         }
 
-        var newHash = _passwordHasher.Hash(request.NewPassword);
+        var newHash = await _passwordHasher.HashAsync(request.NewPassword, cancellationToken);
         var newVersion = await _userRepository.UpdatePasswordAndRevokeSessionsAsync(
             userId, newHash, now, cancellationToken);
 

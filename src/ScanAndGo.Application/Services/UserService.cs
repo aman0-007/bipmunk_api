@@ -37,7 +37,7 @@ public sealed class UserService : IUserService
 
         var anonymizedEmail = $"deleted_{userId:N}@anonymized.local";
         var unusableSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var unusableHash = _passwordHasher.Hash(unusableSecret);
+        var unusableHash = await _passwordHasher.HashAsync(unusableSecret, cancellationToken);
 
         var newTokenVersion = await _userRepository.AnonymizeAsync(
             userId, anonymizedEmail, unusableHash, DateTimeOffset.UtcNow, cancellationToken);

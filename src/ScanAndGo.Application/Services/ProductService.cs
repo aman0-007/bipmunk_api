@@ -77,7 +77,7 @@ public sealed class ProductService : IProductService
 
         if (!includeInactive)
         {
-            var cached = _productCache.GetByBarcode(normalizedBarcode);
+            var cached = await _productCache.GetByBarcodeAsync(normalizedBarcode, cancellationToken);
             if (cached is not null)
             {
                 return cached;
@@ -93,7 +93,7 @@ public sealed class ProductService : IProductService
         var dto = MapToDto(product);
         if (product.IsActive)
         {
-            _productCache.SetByBarcode(normalizedBarcode, dto);
+            await _productCache.SetByBarcodeAsync(normalizedBarcode, dto, cancellationToken);
         }
 
         return dto;
@@ -135,7 +135,7 @@ public sealed class ProductService : IProductService
         };
 
         product.Id = await _productRepository.CreateAsync(product, cancellationToken);
-        _productCache.RemoveByBarcode(barcode);
+        await _productCache.RemoveByBarcodeAsync(barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -184,7 +184,7 @@ public sealed class ProductService : IProductService
             throw new NotFoundException("Product was not found.");
         }
 
-        _productCache.RemoveByBarcode(updated.Barcode);
+        await _productCache.RemoveByBarcodeAsync(updated.Barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -214,7 +214,7 @@ public sealed class ProductService : IProductService
             throw new NotFoundException("Product was not found.");
         }
 
-        _productCache.RemoveByBarcode(deleted.Barcode);
+        await _productCache.RemoveByBarcodeAsync(deleted.Barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -265,7 +265,7 @@ public sealed class ProductService : IProductService
             throw new ConflictException("Stock adjustment would result in negative inventory.");
         }
 
-        _productCache.RemoveByBarcode(updated.Barcode);
+        await _productCache.RemoveByBarcodeAsync(updated.Barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,

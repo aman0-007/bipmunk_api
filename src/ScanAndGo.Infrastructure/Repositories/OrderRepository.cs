@@ -207,7 +207,7 @@ public sealed class OrderRepository : IOrderRepository
 
             foreach (var product in lockedProducts.Values)
             {
-                _productCache.RemoveByBarcode(product.Barcode);
+                await _productCache.RemoveByBarcodeAsync(product.Barcode, CancellationToken.None);
             }
 
             var response = new OrderResponseDto
@@ -678,7 +678,7 @@ public sealed class OrderRepository : IOrderRepository
 
             foreach (var barcode in restockedBarcodes)
             {
-                _productCache.RemoveByBarcode(barcode);
+                await _productCache.RemoveByBarcodeAsync(barcode, CancellationToken.None);
             }
 
             return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Refunded);
@@ -809,7 +809,7 @@ public sealed class OrderRepository : IOrderRepository
 
             foreach (var barcode in restockedBarcodes)
             {
-                _productCache.RemoveByBarcode(barcode);
+                await _productCache.RemoveByBarcodeAsync(barcode, CancellationToken.None);
             }
 
             return new AbandonedOrderExpiryResult(expiredIds);
@@ -977,7 +977,7 @@ public sealed class OrderRepository : IOrderRepository
 
             foreach (var barcode in restockedBarcodes)
             {
-                _productCache.RemoveByBarcode(barcode);
+                await _productCache.RemoveByBarcodeAsync(barcode, CancellationToken.None);
             }
 
             return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Cancelled);

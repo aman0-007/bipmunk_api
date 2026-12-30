@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -7,6 +8,7 @@ namespace ScanAndGo.API.Middleware;
 
 /// <summary>
 /// Enforces distributed Redis-based rate limiting for endpoints tagged with [EnableRateLimiting].
+/// When Redis is temporarily unavailable, falls back to a local fixed-window limiter so protection stays active.
 /// When Redis is not configured, requests pass straight through to ASP.NET Core's in-memory RateLimiter.
 /// </summary>
 public sealed class RedisRateLimitMiddleware
@@ -20,6 +22,8 @@ public sealed class RedisRateLimitMiddleware
             ["webhook"] = (120, TimeSpan.FromMinutes(1), false)
         };
 
+    private const int MaxFallbackBuckets = 10_000;
+    private readonly ConcurrentDictionary<string, FallbackBucket> _fallbackBuckets = new(StringComparer.Ordinal);
     private readonly RequestDelegate _next;
     private readonly IRedisRateLimitStore? _redisStore;
 
@@ -61,11 +65,25 @@ public sealed class RedisRateLimitMiddleware
             policy.Window,
             context.RequestAborted);
 
-        if (!decision.FailedOpen)
+        var usedFallback = decision.FailedOpen;
+        if (usedFallback)
         {
-            context.Response.Headers["X-RateLimit-Limit"] = policy.PermitLimit.ToString();
-            context.Response.Headers["X-RateLimit-Remaining"] = decision.Remaining.ToString();
+            decision = CheckLocalFallback(policyAttr.PolicyName, partitionKey, policy.PermitLimit, policy.Window);
         }
+
+        var limitHeader = policy.PermitLimit.ToString();
+        var remainingHeader = decision.Remaining.ToString();
+        context.Response.OnStarting(() =>
+        {
+            if (usedFallback)
+            {
+                context.Response.Headers["X-RateLimit-Fallback"] = "memory";
+            }
+
+            context.Response.Headers["X-RateLimit-Limit"] = limitHeader;
+            context.Response.Headers["X-RateLimit-Remaining"] = remainingHeader;
+            return Task.CompletedTask;
+        });
 
         if (!decision.Allowed)
         {
@@ -89,5 +107,37 @@ public sealed class RedisRateLimitMiddleware
         }
 
         await _next(context);
+    }
+
+    private RateLimitDecision CheckLocalFallback(string policyName, string partitionKey, int permitLimit, TimeSpan window)
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var windowMs = Math.Max(1L, (long)window.TotalMilliseconds);
+        var bucketIndex = nowMs / windowMs;
+        var remainingMs = Math.Max(1L, windowMs - (nowMs % windowMs));
+        var retryAfter = Math.Max(1, (int)Math.Ceiling(remainingMs / 1000.0));
+
+        if (_fallbackBuckets.Count > MaxFallbackBuckets)
+        {
+            foreach (var entry in _fallbackBuckets)
+            {
+                if (entry.Value.ExpiresAtMs <= nowMs)
+                {
+                    _fallbackBuckets.TryRemove(entry.Key, out _);
+                }
+            }
+        }
+
+        var key = $"{policyName}:{partitionKey}:{bucketIndex}";
+        var bucket = _fallbackBuckets.GetOrAdd(key, _ => new FallbackBucket(nowMs + remainingMs));
+        var count = Interlocked.Increment(ref bucket.Count);
+        var remaining = Math.Max(0, permitLimit - count);
+        return new RateLimitDecision(count <= permitLimit, remaining, retryAfter, FailedOpen: false);
+    }
+
+    private sealed class FallbackBucket(long expiresAtMs)
+    {
+        public long ExpiresAtMs { get; } = expiresAtMs;
+        public int Count;
     }
 }

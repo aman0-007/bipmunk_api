@@ -33,8 +33,10 @@ public sealed class RedisRateLimitStore : IRedisRateLimitStore
         return {current, ttl}
         """;
 
+    private const long OutageCooldownMs = 5_000;
     private readonly IConnectionMultiplexer _redis;
     private readonly ILogger<RedisRateLimitStore> _logger;
+    private long _skipUntilUnixMs;
 
     public RedisRateLimitStore(IConnectionMultiplexer redis, ILogger<RedisRateLimitStore> logger)
     {
@@ -57,10 +59,15 @@ public sealed class RedisRateLimitStore : IRedisRateLimitStore
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (nowMs < Interlocked.Read(ref _skipUntilUnixMs))
+        {
+            return new RateLimitDecision(true, permitLimit, 0, FailedOpen: true);
+        }
+
         try
         {
             var db = _redis.GetDatabase();
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var bucket = nowMs / windowMs;
             var remainingMs = Math.Max(1L, windowMs - (nowMs % windowMs));
             var safePartition = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(partitionKey)))[..32].ToLowerInvariant();
@@ -73,7 +80,8 @@ public sealed class RedisRateLimitStore : IRedisRateLimitStore
 
             if (result is null || result.Length < 2)
             {
-                _logger.LogWarning("Redis rate limiter returned unexpected script result for policy {Policy}; failing open.", policyName);
+                _logger.LogWarning("Redis rate limiter returned unexpected script result for policy {Policy}; falling back locally.", policyName);
+                Interlocked.Exchange(ref _skipUntilUnixMs, nowMs + OutageCooldownMs);
                 return new RateLimitDecision(true, permitLimit, 0, FailedOpen: true);
             }
 
@@ -85,7 +93,8 @@ public sealed class RedisRateLimitStore : IRedisRateLimitStore
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Redis rate limiter failed for policy {Policy}; failing open to avoid outage.", policyName);
+            Interlocked.Exchange(ref _skipUntilUnixMs, nowMs + OutageCooldownMs);
+            _logger.LogWarning(ex, "Redis rate limiter failed for policy {Policy}; using local fallback for {CooldownMs}ms.", policyName, OutageCooldownMs);
             return new RateLimitDecision(true, permitLimit, 0, FailedOpen: true);
         }
     }

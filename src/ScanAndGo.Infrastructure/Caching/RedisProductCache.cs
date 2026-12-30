@@ -62,5 +62,56 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
+    public async Task<ProductDto?> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var json = await _distributedCache.GetStringAsync(BuildKey(barcode), cancellationToken);
+            return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<ProductDto>(json);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Redis async cache read failed for barcode lookup; falling back to database.");
+            return null;
+        }
+    }
+
+    public async Task SetByBarcodeAsync(string barcode, ProductDto product, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(product);
+            await _distributedCache.SetStringAsync(BuildKey(barcode), json, DefaultEntryOptions, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Redis async cache write failed for barcode lookup.");
+        }
+    }
+
+    public async Task RemoveByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await _distributedCache.RemoveAsync(BuildKey(barcode), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Redis async cache invalidation failed for barcode lookup.");
+        }
+    }
+
     private static string BuildKey(string barcode) => $"product:barcode:{barcode}";
 }

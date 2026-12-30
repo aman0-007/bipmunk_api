@@ -29,6 +29,9 @@ public static class DependencyInjection
             {
                 var configOptions = ConfigurationOptions.Parse(redisConnection);
                 configOptions.AbortOnConnectFail = false;
+                configOptions.ConnectTimeout = 1000;
+                configOptions.SyncTimeout = 500;
+                configOptions.AsyncTimeout = 500;
                 return ConnectionMultiplexer.Connect(configOptions);
             });
             services.AddStackExchangeRedisCache(_ => { });

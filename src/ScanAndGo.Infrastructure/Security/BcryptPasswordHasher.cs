@@ -51,6 +51,37 @@ public sealed class BcryptPasswordHasher : IPasswordHasher, IDisposable
         _ = Verify(password, DummyHash.Value);
     }
 
+    public async Task<string> HashAsync(string password, CancellationToken cancellationToken = default)
+    {
+        await _concurrencyLimiter.WaitAsync(cancellationToken);
+        try
+        {
+            return await Task.Run(() => BCrypt.Net.BCrypt.HashPassword(password, WorkFactor), cancellationToken);
+        }
+        finally
+        {
+            _concurrencyLimiter.Release();
+        }
+    }
+
+    public async Task<bool> VerifyAsync(string password, string passwordHash, CancellationToken cancellationToken = default)
+    {
+        await _concurrencyLimiter.WaitAsync(cancellationToken);
+        try
+        {
+            return await Task.Run(() => BCrypt.Net.BCrypt.Verify(password, passwordHash), cancellationToken);
+        }
+        finally
+        {
+            _concurrencyLimiter.Release();
+        }
+    }
+
+    public async Task VerifyDummyAsync(string password, CancellationToken cancellationToken = default)
+    {
+        _ = await VerifyAsync(password, DummyHash.Value, cancellationToken);
+    }
+
     public void Dispose()
     {
         _concurrencyLimiter.Dispose();
