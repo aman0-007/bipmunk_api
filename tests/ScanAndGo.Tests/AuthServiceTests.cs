@@ -28,15 +28,14 @@ public sealed class AuthServiceTests
 
         public Task<Guid?> TryCreateAsync(User user, CancellationToken cancellationToken = default)
         {
-            if (ReturnConflictOnCreate)
-            {
-                return Task.FromResult<Guid?>(null);
-            }
-
+            if (ReturnConflictOnCreate) return Task.FromResult<Guid?>(null);
             user.Id = Guid.NewGuid();
             Users.Add(user);
             return Task.FromResult<Guid?>(user.Id);
         }
+
+        public Task<bool> AnonymizeAsync(Guid userId, string anonymizedEmail, string unusablePasswordHash, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
     }
 
     private sealed class FakePasswordHasher : IPasswordHasher
@@ -50,13 +49,8 @@ public sealed class AuthServiceTests
             return $"hash:{password}";
         }
 
-        public bool Verify(string password, string passwordHash)
-            => passwordHash == $"hash:{password}";
-
-        public void VerifyDummy(string password)
-        {
-            VerifyDummyCalls++;
-        }
+        public bool Verify(string password, string passwordHash) => passwordHash == $"hash:{password}";
+        public void VerifyDummy(string password) => VerifyDummyCalls++;
     }
 
     private sealed class FakeTokenService : ITokenService
@@ -64,12 +58,20 @@ public sealed class AuthServiceTests
         public TokenResult GenerateToken(User user) => new($"token-for-{user.Id}", 3600);
     }
 
-    [Fact]
-    public async Task RegisterAsync_NormalizesEmailAndForcesShopperRole()
+    private static (AuthService Service, FakeUserRepository Repo, FakePasswordHasher Hasher, NoOpAuditLogRepository Audit, NoOpAppMetrics Metrics) CreateSut()
     {
         var repo = new FakeUserRepository();
         var hasher = new FakePasswordHasher();
-        var sut = new AuthService(repo, hasher, new FakeTokenService(), NullLogger<AuthService>.Instance);
+        var audit = new NoOpAuditLogRepository();
+        var metrics = new NoOpAppMetrics();
+        var sut = new AuthService(repo, hasher, new FakeTokenService(), audit, new FixedCorrelationIdAccessor(), metrics, NullLogger<AuthService>.Instance);
+        return (sut, repo, hasher, audit, metrics);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_NormalizesEmailAndForcesShopperRole()
+    {
+        var (sut, repo, _, audit, _) = CreateSut();
 
         var response = await sut.RegisterAsync(new RegisterRequest
         {
@@ -82,25 +84,16 @@ public sealed class AuthServiceTests
         Assert.Equal("alice@example.com", created.Email);
         Assert.Equal(Roles.Shopper, created.Role);
         Assert.Null(typeof(RegisterRequest).GetProperty("Role"));
+        Assert.Single(audit.Entries, e => e.Action == "user.registered");
     }
 
     [Fact]
     public async Task RegisterAsync_DuplicateEmail_ReturnsSameGenericMessageWithoutDisclosing()
     {
-        var repo = new FakeUserRepository();
-        var hasher = new FakePasswordHasher();
-        var sut = new AuthService(repo, hasher, new FakeTokenService(), NullLogger<AuthService>.Instance);
+        var (sut, repo, hasher, _, _) = CreateSut();
 
-        var first = await sut.RegisterAsync(new RegisterRequest
-        {
-            Email = "bob@example.com",
-            Password = "StrongPassword123!"
-        });
-        var second = await sut.RegisterAsync(new RegisterRequest
-        {
-            Email = "BOB@example.com",
-            Password = "StrongPassword123!"
-        });
+        var first = await sut.RegisterAsync(new RegisterRequest { Email = "bob@example.com", Password = "StrongPassword123!" });
+        var second = await sut.RegisterAsync(new RegisterRequest { Email = "BOB@example.com", Password = "StrongPassword123!" });
 
         Assert.Equal(first.Message, second.Message);
         Assert.Single(repo.Users);
@@ -110,40 +103,17 @@ public sealed class AuthServiceTests
     [Fact]
     public async Task RegisterAsync_WeakOrOversizedPassword_ThrowsValidationException()
     {
-        var sut = new AuthService(
-            new FakeUserRepository(),
-            new FakePasswordHasher(),
-            new FakeTokenService(),
-            NullLogger<AuthService>.Instance);
+        var (sut, _, _, _, _) = CreateSut();
 
-        await Assert.ThrowsAsync<ValidationException>(() => sut.RegisterAsync(new RegisterRequest
-        {
-            Email = "a@b.com",
-            Password = "short"
-        }));
-
-        await Assert.ThrowsAsync<ValidationException>(() => sut.RegisterAsync(new RegisterRequest
-        {
-            Email = "a@b.com",
-            Password = new string('a', 73)
-        }));
-
-        await Assert.ThrowsAsync<ValidationException>(() => sut.RegisterAsync(new RegisterRequest
-        {
-            Email = "not-an-email",
-            Password = "StrongPassword123!"
-        }));
+        await Assert.ThrowsAsync<ValidationException>(() => sut.RegisterAsync(new RegisterRequest { Email = "a@b.com", Password = "short" }));
+        await Assert.ThrowsAsync<ValidationException>(() => sut.RegisterAsync(new RegisterRequest { Email = "a@b.com", Password = new string('a', 73) }));
+        await Assert.ThrowsAsync<ValidationException>(() => sut.RegisterAsync(new RegisterRequest { Email = "not-an-email", Password = "StrongPassword123!" }));
     }
 
     [Fact]
-    public async Task LoginAsync_UnknownUser_ExecutesDummyVerifyAndThrowsUnauthorized()
+    public async Task LoginAsync_UnknownUser_ExecutesDummyVerifyAndRecordsFailure()
     {
-        var hasher = new FakePasswordHasher();
-        var sut = new AuthService(
-            new FakeUserRepository(),
-            hasher,
-            new FakeTokenService(),
-            NullLogger<AuthService>.Instance);
+        var (sut, _, hasher, audit, metrics) = CreateSut();
 
         await Assert.ThrowsAsync<UnauthorizedException>(() => sut.LoginAsync(new LoginRequest
         {
@@ -152,31 +122,22 @@ public sealed class AuthServiceTests
         }));
 
         Assert.Equal(1, hasher.VerifyDummyCalls);
+        Assert.Equal(1, metrics.AuthFailures);
+        Assert.Single(audit.Entries, e => e.Action == "auth.login_failed");
     }
 
     [Fact]
     public async Task LoginAsync_ValidCredentials_ReturnsBearerToken()
     {
-        var repo = new FakeUserRepository();
-        var hasher = new FakePasswordHasher();
-        var user = new User
-        {
-            Id = Guid.NewGuid(),
-            Email = "user@example.com",
-            PasswordHash = hasher.Hash("StrongPassword123!"),
-            Role = Roles.Shopper
-        };
+        var (sut, repo, hasher, audit, _) = CreateSut();
+        var user = new User { Id = Guid.NewGuid(), Email = "user@example.com", PasswordHash = hasher.Hash("StrongPassword123!"), Role = Roles.Shopper };
         repo.Users.Add(user);
 
-        var sut = new AuthService(repo, hasher, new FakeTokenService(), NullLogger<AuthService>.Instance);
-        var result = await sut.LoginAsync(new LoginRequest
-        {
-            Email = "USER@example.com",
-            Password = "StrongPassword123!"
-        });
+        var result = await sut.LoginAsync(new LoginRequest { Email = "USER@example.com", Password = "StrongPassword123!" });
 
         Assert.Equal("Bearer", result.TokenType);
         Assert.Equal(3600, result.ExpiresInSeconds);
         Assert.Equal($"token-for-{user.Id}", result.AccessToken);
+        Assert.Single(audit.Entries, e => e.Action == "auth.login_succeeded");
     }
 }

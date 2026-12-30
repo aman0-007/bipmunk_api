@@ -15,11 +15,19 @@ public sealed class OrderService : IOrderService
     private const int MaxQuantityPerProduct = 10000;
 
     private readonly IOrderRepository _orderRepository;
+    private readonly IPricingPolicy _pricingPolicy;
+    private readonly IAppMetrics _metrics;
     private readonly ILogger<OrderService> _logger;
 
-    public OrderService(IOrderRepository orderRepository, ILogger<OrderService> logger)
+    public OrderService(
+        IOrderRepository orderRepository,
+        IPricingPolicy pricingPolicy,
+        IAppMetrics metrics,
+        ILogger<OrderService> logger)
     {
         _orderRepository = orderRepository;
+        _pricingPolicy = pricingPolicy;
+        _metrics = metrics;
         _logger = logger;
     }
 
@@ -56,7 +64,6 @@ public sealed class OrderService : IOrderService
             }
         }
 
-        // Aggregate duplicate ProductIds and guard against non-positive quantities or overflow.
         var aggregatedQuantities = new Dictionary<Guid, int>();
         foreach (var item in request.Items)
         {
@@ -107,25 +114,44 @@ public sealed class OrderService : IOrderService
             }
         }
 
+        var storeId = request.StoreId is null || request.StoreId == Guid.Empty
+            ? DefaultStore.Id
+            : request.StoreId.Value;
+
+        var pricing = _pricingPolicy.GetPricing(storeId);
         var lineItems = aggregatedQuantities
             .OrderBy(kvp => kvp.Key)
             .Select(kvp => new OrderLineItem(kvp.Key, kvp.Value))
             .ToList();
 
-        // Keep status Pending until a real payment verification step marks it Completed.
-        var result = await _orderRepository.ExecuteCheckoutAsync(
-            userId,
-            lineItems,
-            OrderStatuses.Pending,
-            normalizedIdempotencyKey,
-            DateTimeOffset.UtcNow,
-            cancellationToken);
+        try
+        {
+            var result = await _orderRepository.ExecuteCheckoutAsync(
+                userId,
+                storeId,
+                lineItems,
+                pricing.TaxRate,
+                OrderStatuses.Pending,
+                normalizedIdempotencyKey,
+                DateTimeOffset.UtcNow,
+                cancellationToken);
 
-        _logger.LogInformation(
-            "Checkout processed for UserId {UserId}: OrderId {OrderId}, Created {Created}, Items {ItemCount}.",
-            userId, result.Order.Id, result.Created, result.Order.Items.Count);
+            if (result.Created)
+            {
+                _metrics.RecordOrderCreated();
+            }
 
-        return result;
+            _logger.LogInformation(
+                "Checkout processed for UserId {UserId}: OrderId {OrderId}, StoreId {StoreId}, Created {Created}, Items {ItemCount}.",
+                userId, result.Order.Id, storeId, result.Created, result.Order.Items.Count);
+
+            return result;
+        }
+        catch (ConflictException)
+        {
+            _metrics.RecordStockConflict();
+            throw;
+        }
     }
 
     public async Task<OrderResponseDto> GetOrderByIdAsync(

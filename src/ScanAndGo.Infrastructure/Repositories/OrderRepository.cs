@@ -4,6 +4,7 @@ using Npgsql;
 using ScanAndGo.Application.DTOs;
 using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces;
+using ScanAndGo.Domain.Constants;
 using ScanAndGo.Infrastructure.Data;
 
 namespace ScanAndGo.Infrastructure.Repositories;
@@ -28,7 +29,9 @@ public sealed class OrderRepository : IOrderRepository
 
     public async Task<CheckoutResult> ExecuteCheckoutAsync(
         Guid userId,
+        Guid storeId,
         IReadOnlyList<OrderLineItem> items,
+        decimal taxRate,
         string status,
         string? idempotencyKey,
         DateTimeOffset createdAtUtc,
@@ -39,7 +42,6 @@ public sealed class OrderRepository : IOrderRepository
 
         try
         {
-            // 1. Short-circuit idempotent retries inside the transaction.
             if (!string.IsNullOrEmpty(idempotencyKey))
             {
                 var existing = await GetByIdempotencyKeyAsync(
@@ -51,10 +53,9 @@ public sealed class OrderRepository : IOrderRepository
                 }
             }
 
-            // 2. Lock all requested products in deterministic Id order to prevent deadlocks and TOCTOU races.
             var productIds = items.Select(i => i.ProductId).OrderBy(id => id).ToArray();
             const string lockProductsSql = """
-                SELECT Id, Barcode, Name, Price, StockQuantity
+                SELECT Id, Barcode, Name, Price, StockQuantity, IsActive
                 FROM Products
                 WHERE Id = ANY(@ProductIds)
                 ORDER BY Id
@@ -69,8 +70,7 @@ public sealed class OrderRepository : IOrderRepository
                     cancellationToken: cancellationToken)))
                 .ToDictionary(p => p.Id);
 
-            // 3. Validate existence, stock availability, and calculate total authoritatively from DB prices.
-            decimal totalAmount = 0m;
+            decimal subtotalAmount = 0m;
             var responseItems = new List<OrderItemResponseDto>(items.Count);
             var quantities = new int[items.Count];
             var unitPrices = new decimal[items.Count];
@@ -78,7 +78,7 @@ public sealed class OrderRepository : IOrderRepository
             for (var i = 0; i < items.Count; i++)
             {
                 var item = items[i];
-                if (!lockedProducts.TryGetValue(item.ProductId, out var product))
+                if (!lockedProducts.TryGetValue(item.ProductId, out var product) || !product.IsActive)
                 {
                     throw new NotFoundException($"Product with ID {item.ProductId} was not found.");
                 }
@@ -93,14 +93,9 @@ public sealed class OrderRepository : IOrderRepository
                 try
                 {
                     lineTotal = checked(product.Price * item.Quantity);
-                    totalAmount = checked(totalAmount + lineTotal);
+                    subtotalAmount = checked(subtotalAmount + lineTotal);
                 }
                 catch (OverflowException)
-                {
-                    throw new ValidationException("Order total exceeds maximum supported amount.");
-                }
-
-                if (totalAmount > MaxMonetaryAmount)
                 {
                     throw new ValidationException("Order total exceeds maximum supported amount.");
                 }
@@ -116,10 +111,29 @@ public sealed class OrderRepository : IOrderRepository
                 });
             }
 
-            // 4. Insert the Order with explicit UTC timestamp and capture generated Id and persisted CreatedAt.
+            decimal taxAmount;
+            decimal discountAmount = 0m;
+            decimal totalAmount;
+            try
+            {
+                taxAmount = Math.Round(checked(subtotalAmount * taxRate), 2, MidpointRounding.AwayFromZero);
+                totalAmount = checked(subtotalAmount + taxAmount - discountAmount);
+            }
+            catch (OverflowException)
+            {
+                throw new ValidationException("Order total exceeds maximum supported amount.");
+            }
+
+            if (totalAmount > MaxMonetaryAmount || subtotalAmount > MaxMonetaryAmount)
+            {
+                throw new ValidationException("Order total exceeds maximum supported amount.");
+            }
+
             const string insertOrderSql = """
-                INSERT INTO Orders (UserId, TotalAmount, Status, IdempotencyKey, CreatedAt)
-                VALUES (@UserId, @TotalAmount, @Status, @IdempotencyKey, @CreatedAt)
+                INSERT INTO Orders (
+                    UserId, StoreId, SubtotalAmount, TaxAmount, DiscountAmount, TotalAmount, Status, IdempotencyKey, CreatedAt)
+                VALUES (
+                    @UserId, @StoreId, @SubtotalAmount, @TaxAmount, @DiscountAmount, @TotalAmount, @Status, @IdempotencyKey, @CreatedAt)
                 RETURNING Id, CreatedAt;
                 """;
 
@@ -129,6 +143,10 @@ public sealed class OrderRepository : IOrderRepository
                     new
                     {
                         UserId = userId,
+                        StoreId = storeId,
+                        SubtotalAmount = subtotalAmount,
+                        TaxAmount = taxAmount,
+                        DiscountAmount = discountAmount,
                         TotalAmount = totalAmount,
                         Status = status,
                         IdempotencyKey = idempotencyKey,
@@ -137,7 +155,6 @@ public sealed class OrderRepository : IOrderRepository
                     transaction,
                     cancellationToken: cancellationToken));
 
-            // 5. Batch-insert all OrderItems in a single round-trip via UNNEST.
             const string insertItemsSql = """
                 INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice)
                 SELECT @OrderId, u.product_id, u.quantity, u.unit_price
@@ -157,12 +174,13 @@ public sealed class OrderRepository : IOrderRepository
                 transaction,
                 cancellationToken: cancellationToken));
 
-            // 6. Batch-decrement stock atomically in a single round-trip.
             const string decrementStockSql = """
                 UPDATE Products AS p
-                SET StockQuantity = p.StockQuantity - u.quantity
+                SET StockQuantity = p.StockQuantity - u.quantity,
+                    UpdatedAt = NOW()
                 FROM UNNEST(@ProductIds, @Quantities) AS u(product_id, quantity)
                 WHERE p.Id = u.product_id
+                  AND p.IsActive = TRUE
                   AND p.StockQuantity >= u.quantity;
                 """;
 
@@ -179,7 +197,6 @@ public sealed class OrderRepository : IOrderRepository
 
             await transaction.CommitAsync(cancellationToken);
 
-            // Invalidate cached product snapshots only after commit succeeds.
             foreach (var product in lockedProducts.Values)
             {
                 _productCache.RemoveByBarcode(product.Barcode);
@@ -189,6 +206,10 @@ public sealed class OrderRepository : IOrderRepository
             {
                 Id = insertedOrder.Id,
                 UserId = userId,
+                StoreId = storeId,
+                SubtotalAmount = subtotalAmount,
+                TaxAmount = taxAmount,
+                DiscountAmount = discountAmount,
                 TotalAmount = totalAmount,
                 Status = status,
                 CreatedAt = insertedOrder.CreatedAt,
@@ -204,7 +225,6 @@ public sealed class OrderRepository : IOrderRepository
         {
             await SafeRollbackAsync(transaction, ex);
 
-            // Another concurrent request with the same Idempotency-Key won the race; return that order.
             var existing = await GetByIdempotencyKeyAsync(
                 connection, userId, idempotencyKey, transaction: null, cancellationToken);
             if (existing is not null)
@@ -213,6 +233,11 @@ public sealed class OrderRepository : IOrderRepository
             }
 
             throw new ConflictException("Duplicate idempotency key conflict.");
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            await SafeRollbackAsync(transaction, ex);
+            throw new ValidationException("Specified store or referenced entity does not exist.");
         }
         catch (Exception ex)
         {
@@ -229,7 +254,8 @@ public sealed class OrderRepository : IOrderRepository
     {
         const string sql = """
             SELECT
-                o.Id, o.UserId, o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.CreatedAt,
+                o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
+                o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.ExitedAt, o.CreatedAt,
                 oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
                 p.Name AS ProductName
             FROM Orders o
@@ -251,23 +277,54 @@ public sealed class OrderRepository : IOrderRepository
         return orders.FirstOrDefault();
     }
 
-    public async Task<PagedResult<OrderResponseDto>> GetByUserIdPagedAsync(
+    public Task<PagedResult<OrderResponseDto>> GetByUserIdPagedAsync(
         Guid userId,
         int page,
         int pageSize,
         CancellationToken cancellationToken = default)
+        => GetAllPagedAsync(page, pageSize, status: null, userId: userId, storeId: null, cancellationToken);
+
+    public async Task<PagedResult<OrderResponseDto>> GetAllPagedAsync(
+        int page,
+        int pageSize,
+        string? status = null,
+        Guid? userId = null,
+        Guid? storeId = null,
+        CancellationToken cancellationToken = default)
     {
-        const string countSql = "SELECT COUNT(*) FROM Orders WHERE UserId = @UserId;";
-        const string pageIdsSql = """
+        var conditions = new List<string>();
+        var parameters = new DynamicParameters();
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            conditions.Add("Status = @Status");
+            parameters.Add("Status", status);
+        }
+
+        if (userId is not null && userId != Guid.Empty)
+        {
+            conditions.Add("UserId = @UserId");
+            parameters.Add("UserId", userId.Value);
+        }
+
+        if (storeId is not null && storeId != Guid.Empty)
+        {
+            conditions.Add("StoreId = @StoreId");
+            parameters.Add("StoreId", storeId.Value);
+        }
+
+        var whereClause = conditions.Count > 0 ? $" WHERE {string.Join(" AND ", conditions)}" : string.Empty;
+        var countSql = $"SELECT COUNT(*) FROM Orders{whereClause};";
+        var pageIdsSql = $"""
             SELECT Id
-            FROM Orders
-            WHERE UserId = @UserId
+            FROM Orders{whereClause}
             ORDER BY CreatedAt DESC, Id DESC
             LIMIT @Limit OFFSET @Offset;
             """;
         const string detailsSql = """
             SELECT
-                o.Id, o.UserId, o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.CreatedAt,
+                o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
+                o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.ExitedAt, o.CreatedAt,
                 oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
                 p.Name AS ProductName
             FROM Orders o
@@ -278,10 +335,12 @@ public sealed class OrderRepository : IOrderRepository
             """;
 
         var offset = (page - 1) * pageSize;
+        parameters.Add("Limit", pageSize);
+        parameters.Add("Offset", offset);
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         var totalCount = await connection.ExecuteScalarAsync<int>(
-            new CommandDefinition(countSql, new { UserId = userId }, cancellationToken: cancellationToken));
+            new CommandDefinition(countSql, parameters, cancellationToken: cancellationToken));
 
         if (totalCount == 0 || offset >= totalCount)
         {
@@ -289,10 +348,7 @@ public sealed class OrderRepository : IOrderRepository
         }
 
         var orderIds = (await connection.QueryAsync<Guid>(
-            new CommandDefinition(
-                pageIdsSql,
-                new { UserId = userId, Limit = pageSize, Offset = offset },
-                cancellationToken: cancellationToken))).ToArray();
+            new CommandDefinition(pageIdsSql, parameters, cancellationToken: cancellationToken))).ToArray();
 
         if (orderIds.Length == 0)
         {
@@ -374,7 +430,7 @@ public sealed class OrderRepository : IOrderRepository
                 return new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty);
             }
 
-            if (order.Status is "Completed" or "Cancelled")
+            if (order.Status is OrderStatuses.Completed or OrderStatuses.Cancelled)
             {
                 await transaction.CommitAsync(cancellationToken);
                 return new PaymentTransitionResult(true, true, false, order.Id, order.Status);
@@ -399,7 +455,7 @@ public sealed class OrderRepository : IOrderRepository
                 cancellationToken: cancellationToken));
 
             await transaction.CommitAsync(cancellationToken);
-            return new PaymentTransitionResult(true, false, false, order.Id, "Completed");
+            return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Completed);
         }
         catch (Exception ex)
         {
@@ -408,8 +464,26 @@ public sealed class OrderRepository : IOrderRepository
         }
     }
 
-    public async Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(
+    public Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(
         string paymentReference,
+        CancellationToken cancellationToken = default)
+        => CancelWithRestockInternalAsync(
+            "WHERE PaymentReference = @Key",
+            new { Key = paymentReference },
+            cancellationToken);
+
+    public Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default)
+        => CancelWithRestockInternalAsync(
+            "WHERE Id = @Key",
+            new { Key = orderId },
+            cancellationToken);
+
+    public async Task<ExitTransitionResult> MarkOrderExitedAsync(
+        Guid orderId,
+        Guid userId,
+        DateTimeOffset exitedAtUtc,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -418,18 +492,75 @@ public sealed class OrderRepository : IOrderRepository
         try
         {
             const string selectSql = """
+                SELECT o.Id, o.UserId, o.Status, o.ExitedAt, o.TotalAmount,
+                       COALESCE((SELECT SUM(oi.Quantity) FROM OrderItems oi WHERE oi.OrderId = o.Id), 0) AS ItemCount
+                FROM Orders o
+                WHERE o.Id = @OrderId
+                  AND o.UserId = @UserId
+                FOR UPDATE;
+                """;
+
+            var row = await connection.QuerySingleOrDefaultAsync<LockedOrderExitRow>(
+                new CommandDefinition(
+                    selectSql,
+                    new { OrderId = orderId, UserId = userId },
+                    transaction,
+                    cancellationToken: cancellationToken));
+
+            if (row is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new ExitTransitionResult(false, false, false, Guid.Empty, null, 0m, 0);
+            }
+
+            if (!string.Equals(row.Status, OrderStatuses.Completed, StringComparison.Ordinal))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new ExitTransitionResult(true, true, false, row.Id, row.ExitedAt, row.TotalAmount, row.ItemCount);
+            }
+
+            if (row.ExitedAt is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new ExitTransitionResult(true, false, true, row.Id, row.ExitedAt, row.TotalAmount, row.ItemCount);
+            }
+
+            var exitedAt = exitedAtUtc.ToUniversalTime();
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE Orders SET ExitedAt = @ExitedAt WHERE Id = @OrderId;",
+                new { OrderId = row.Id, ExitedAt = exitedAt },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            await transaction.CommitAsync(cancellationToken);
+            return new ExitTransitionResult(true, false, false, row.Id, exitedAt, row.TotalAmount, row.ItemCount);
+        }
+        catch (Exception ex)
+        {
+            await SafeRollbackAsync(transaction, ex);
+            throw;
+        }
+    }
+
+    private async Task<PaymentTransitionResult> CancelWithRestockInternalAsync(
+        string whereClause,
+        object keyParam,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            var selectSql = $"""
                 SELECT Id, TotalAmount, Status
                 FROM Orders
-                WHERE PaymentReference = @PaymentReference
+                {whereClause}
                 FOR UPDATE;
                 """;
 
             var order = await connection.QuerySingleOrDefaultAsync<LockedOrderPaymentRow>(
-                new CommandDefinition(
-                    selectSql,
-                    new { PaymentReference = paymentReference },
-                    transaction,
-                    cancellationToken: cancellationToken));
+                new CommandDefinition(selectSql, keyParam, transaction, cancellationToken: cancellationToken));
 
             if (order is null)
             {
@@ -437,27 +568,22 @@ public sealed class OrderRepository : IOrderRepository
                 return new PaymentTransitionResult(false, false, false, Guid.Empty, string.Empty);
             }
 
-            if (order.Status is "Cancelled" or "Completed")
+            if (order.Status is OrderStatuses.Cancelled or OrderStatuses.Completed)
             {
                 await transaction.CommitAsync(cancellationToken);
                 return new PaymentTransitionResult(true, true, false, order.Id, order.Status);
             }
 
-            const string cancelSql = """
-                UPDATE Orders
-                SET Status = 'Cancelled'
-                WHERE Id = @OrderId;
-                """;
-
             await connection.ExecuteAsync(new CommandDefinition(
-                cancelSql,
+                "UPDATE Orders SET Status = 'Cancelled' WHERE Id = @OrderId;",
                 new { OrderId = order.Id },
                 transaction,
                 cancellationToken: cancellationToken));
 
             const string restockSql = """
                 UPDATE Products AS p
-                SET StockQuantity = p.StockQuantity + oi.Quantity
+                SET StockQuantity = p.StockQuantity + oi.Quantity,
+                    UpdatedAt = NOW()
                 FROM (
                     SELECT ProductId, Quantity
                     FROM OrderItems
@@ -482,7 +608,7 @@ public sealed class OrderRepository : IOrderRepository
                 _productCache.RemoveByBarcode(barcode);
             }
 
-            return new PaymentTransitionResult(true, false, false, order.Id, "Cancelled");
+            return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Cancelled);
         }
         catch (Exception ex)
         {
@@ -500,7 +626,8 @@ public sealed class OrderRepository : IOrderRepository
     {
         const string sql = """
             SELECT
-                o.Id, o.UserId, o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.CreatedAt,
+                o.Id, o.UserId, o.StoreId, o.SubtotalAmount, o.TaxAmount, o.DiscountAmount,
+                o.TotalAmount, o.Status, o.PaymentReference, o.PaidAt, o.ExitedAt, o.CreatedAt,
                 oi.Id AS ItemSplit, oi.ProductId, oi.Quantity, oi.UnitPrice,
                 p.Name AS ProductName
             FROM Orders o
@@ -570,7 +697,7 @@ public sealed class OrderRepository : IOrderRepository
         {
             _logger.LogError(
                 rollbackEx,
-                "Failed to roll back checkout transaction after error: {OriginalError}",
+                "Failed to roll back transaction after error: {OriginalError}",
                 originalException.Message);
         }
     }
@@ -582,6 +709,7 @@ public sealed class OrderRepository : IOrderRepository
         public string Name { get; set; } = string.Empty;
         public decimal Price { get; set; }
         public int StockQuantity { get; set; }
+        public bool IsActive { get; set; }
     }
 
     private sealed class InsertedOrderRow
@@ -612,5 +740,15 @@ public sealed class OrderRepository : IOrderRepository
         public Guid Id { get; set; }
         public decimal TotalAmount { get; set; }
         public string Status { get; set; } = string.Empty;
+    }
+
+    private sealed class LockedOrderExitRow
+    {
+        public Guid Id { get; set; }
+        public Guid UserId { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public DateTimeOffset? ExitedAt { get; set; }
+        public decimal TotalAmount { get; set; }
+        public int ItemCount { get; set; }
     }
 }

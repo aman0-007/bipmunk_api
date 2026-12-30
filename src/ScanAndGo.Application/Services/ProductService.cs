@@ -3,6 +3,7 @@ using ScanAndGo.Application.DTOs;
 using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Application.Interfaces.Services;
+using ScanAndGo.Domain.Constants;
 using ScanAndGo.Domain.Entities;
 
 namespace ScanAndGo.Application.Services;
@@ -12,58 +13,95 @@ public sealed class ProductService : IProductService
     private const int DefaultPageSize = 20;
     private const int MaxPageSize = 100;
     private const int MaxFieldLength = 255;
+    private const int MaxCategoryLength = 100;
 
     private readonly IProductRepository _productRepository;
     private readonly IProductCache _productCache;
+    private readonly IAuditLogRepository _auditLogRepository;
+    private readonly ICorrelationIdAccessor _correlationIdAccessor;
     private readonly ILogger<ProductService> _logger;
 
     public ProductService(
         IProductRepository productRepository,
         IProductCache productCache,
+        IAuditLogRepository auditLogRepository,
+        ICorrelationIdAccessor correlationIdAccessor,
         ILogger<ProductService> logger)
     {
         _productRepository = productRepository;
         _productCache = productCache;
+        _auditLogRepository = auditLogRepository;
+        _correlationIdAccessor = correlationIdAccessor;
         _logger = logger;
     }
 
     public async Task<PagedResult<ProductDto>> GetProductsAsync(
-        int page = 1,
-        int pageSize = DefaultPageSize,
+        ProductFilter filter,
         CancellationToken cancellationToken = default)
     {
-        var safePage = Math.Max(1, page);
-        var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var safePage = Math.Max(1, filter.Page);
+        var safePageSize = filter.PageSize <= 0 ? DefaultPageSize : Math.Min(filter.PageSize, MaxPageSize);
+        var safeSearch = string.IsNullOrWhiteSpace(filter.Search) ? null : filter.Search.Trim();
+        var safeCategory = string.IsNullOrWhiteSpace(filter.Category) ? null : filter.Category.Trim();
 
-        var pagedProducts = await _productRepository.GetPagedAsync(safePage, safePageSize, cancellationToken);
+        if (safeSearch is { Length: > MaxFieldLength })
+        {
+            throw new ValidationException($"Search query must not exceed {MaxFieldLength} characters.");
+        }
+
+        if (safeCategory is { Length: > MaxCategoryLength })
+        {
+            throw new ValidationException($"Category filter must not exceed {MaxCategoryLength} characters.");
+        }
+
+        var normalizedFilter = new ProductFilter(
+            safePage,
+            safePageSize,
+            safeSearch,
+            safeCategory,
+            filter.StoreId,
+            filter.IncludeInactive);
+
+        var pagedProducts = await _productRepository.GetPagedAsync(normalizedFilter, cancellationToken);
         var dtos = pagedProducts.Items.Select(MapToDto).ToList();
 
         return new PagedResult<ProductDto>(dtos, safePage, safePageSize, pagedProducts.TotalCount);
     }
 
-    public async Task<ProductDto> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    public async Task<ProductDto> GetByBarcodeAsync(
+        string barcode,
+        bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
         var normalizedBarcode = NormalizeAndValidateBarcode(barcode);
 
-        var cached = _productCache.GetByBarcode(normalizedBarcode);
-        if (cached is not null)
+        if (!includeInactive)
         {
-            return cached;
+            var cached = _productCache.GetByBarcode(normalizedBarcode);
+            if (cached is not null)
+            {
+                return cached;
+            }
         }
 
-        var product = await _productRepository.GetByBarcodeAsync(normalizedBarcode, cancellationToken);
+        var product = await _productRepository.GetByBarcodeAsync(normalizedBarcode, includeInactive, cancellationToken);
         if (product is null)
         {
             throw new NotFoundException("Product was not found.");
         }
 
         var dto = MapToDto(product);
-        _productCache.SetByBarcode(normalizedBarcode, dto);
+        if (product.IsActive)
+        {
+            _productCache.SetByBarcode(normalizedBarcode, dto);
+        }
+
         return dto;
     }
 
     public async Task<ProductDto> CreateProductAsync(
         CreateProductRequest? request,
+        Guid? actorUserId = null,
         CancellationToken cancellationToken = default)
     {
         if (request is null)
@@ -72,16 +110,8 @@ public sealed class ProductService : IProductService
         }
 
         var barcode = NormalizeAndValidateBarcode(request.Barcode);
-        if (string.IsNullOrWhiteSpace(request.Name))
-        {
-            throw new ValidationException("Product name is required.");
-        }
-
-        var name = request.Name.Trim();
-        if (name.Length > MaxFieldLength)
-        {
-            throw new ValidationException($"Product name must not exceed {MaxFieldLength} characters.");
-        }
+        var name = NormalizeAndValidateName(request.Name);
+        var category = NormalizeAndValidateCategory(request.Category);
 
         if (request.Price < 0)
         {
@@ -95,22 +125,115 @@ public sealed class ProductService : IProductService
 
         var product = new Product
         {
+            StoreId = request.StoreId is null || request.StoreId == Guid.Empty ? DefaultStore.Id : request.StoreId.Value,
             Barcode = barcode,
             Name = name,
+            Category = category,
             Price = request.Price,
-            StockQuantity = request.StockQuantity
+            StockQuantity = request.StockQuantity,
+            IsActive = true
         };
 
         product.Id = await _productRepository.CreateAsync(product, cancellationToken);
         _productCache.RemoveByBarcode(barcode);
 
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            actorUserId,
+            "product.created",
+            "Product",
+            product.Id.ToString(),
+            new { product.Barcode, product.Name, product.Category, product.Price, product.StockQuantity, product.StoreId },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+
         _logger.LogInformation("Created product {ProductId} with barcode {Barcode}.", product.Id, product.Barcode);
         return MapToDto(product);
+    }
+
+    public async Task<ProductDto> UpdateProductAsync(
+        Guid productId,
+        UpdateProductRequest? request,
+        Guid? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (productId == Guid.Empty)
+        {
+            throw new ValidationException("A valid product ID is required.");
+        }
+
+        if (request is null)
+        {
+            throw new ValidationException("Product update request is required.");
+        }
+
+        var name = NormalizeAndValidateName(request.Name);
+        var category = NormalizeAndValidateCategory(request.Category);
+
+        if (request.Price < 0)
+        {
+            throw new ValidationException("Product price cannot be negative.");
+        }
+
+        var updated = await _productRepository.UpdateAsync(new Product
+        {
+            Id = productId,
+            Name = name,
+            Category = category,
+            Price = request.Price,
+            IsActive = request.IsActive
+        }, cancellationToken);
+
+        if (updated is null)
+        {
+            throw new NotFoundException("Product was not found.");
+        }
+
+        _productCache.RemoveByBarcode(updated.Barcode);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            actorUserId,
+            "product.updated",
+            "Product",
+            updated.Id.ToString(),
+            new { updated.Name, updated.Category, updated.Price, updated.IsActive },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+
+        _logger.LogInformation("Updated product {ProductId}.", updated.Id);
+        return MapToDto(updated);
+    }
+
+    public async Task DeleteProductAsync(
+        Guid productId,
+        Guid? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (productId == Guid.Empty)
+        {
+            throw new ValidationException("A valid product ID is required.");
+        }
+
+        var deleted = await _productRepository.SoftDeleteAsync(productId, cancellationToken);
+        if (deleted is null)
+        {
+            throw new NotFoundException("Product was not found.");
+        }
+
+        _productCache.RemoveByBarcode(deleted.Barcode);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            actorUserId,
+            "product.deleted",
+            "Product",
+            deleted.Id.ToString(),
+            new { deleted.Barcode, SoftDeleted = true },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+
+        _logger.LogInformation("Soft-deleted product {ProductId}.", deleted.Id);
     }
 
     public async Task<ProductDto> AdjustStockAsync(
         Guid productId,
         UpdateStockRequest? request,
+        Guid? actorUserId = null,
         CancellationToken cancellationToken = default)
     {
         if (productId == Guid.Empty)
@@ -136,6 +259,15 @@ public sealed class ProductService : IProductService
         }
 
         _productCache.RemoveByBarcode(updated.Barcode);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            actorUserId,
+            "product.stock_adjusted",
+            "Product",
+            updated.Id.ToString(),
+            new { Delta = request.Delta, NewStock = updated.StockQuantity },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+
         _logger.LogInformation(
             "Adjusted stock for product {ProductId} by {Delta}; new stock {StockQuantity}.",
             updated.Id, request.Delta, updated.StockQuantity);
@@ -159,12 +291,43 @@ public sealed class ProductService : IProductService
         return normalized;
     }
 
+    private static string NormalizeAndValidateName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ValidationException("Product name is required.");
+        }
+
+        var normalized = name.Trim();
+        if (normalized.Length > MaxFieldLength)
+        {
+            throw new ValidationException($"Product name must not exceed {MaxFieldLength} characters.");
+        }
+
+        return normalized;
+    }
+
+    private static string NormalizeAndValidateCategory(string? category)
+    {
+        var normalized = string.IsNullOrWhiteSpace(category) ? "General" : category.Trim();
+        if (normalized.Length > MaxCategoryLength)
+        {
+            throw new ValidationException($"Product category must not exceed {MaxCategoryLength} characters.");
+        }
+
+        return normalized;
+    }
+
     private static ProductDto MapToDto(Product product) => new()
     {
         Id = product.Id,
+        StoreId = product.StoreId,
         Barcode = product.Barcode,
         Name = product.Name,
+        Category = product.Category,
         Price = product.Price,
-        StockQuantity = product.StockQuantity
+        StockQuantity = product.StockQuantity,
+        IsActive = product.IsActive,
+        UpdatedAt = product.UpdatedAt
     };
 }

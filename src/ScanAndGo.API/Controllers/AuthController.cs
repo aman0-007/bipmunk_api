@@ -7,6 +7,7 @@ using ScanAndGo.Application.Interfaces.Services;
 namespace ScanAndGo.API.Controllers;
 
 [ApiController]
+[Route("api/v1/[controller]")]
 [Route("api/[controller]")]
 [EnableRateLimiting("auth")]
 [AllowAnonymous]
@@ -19,9 +20,6 @@ public sealed class AuthController : ControllerBase
         _authService = authService;
     }
 
-    /// <summary>
-    /// Registers a new shopper account. Always returns a generic accepted response to prevent email enumeration.
-    /// </summary>
     [HttpPost("register")]
     [ProducesResponseType<RegisterResponseDto>(StatusCodes.Status202Accepted)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -34,9 +32,6 @@ public sealed class AuthController : ControllerBase
         return Accepted(result);
     }
 
-    /// <summary>
-    /// Authenticates a user and returns a short-lived JWT access token.
-    /// </summary>
     [HttpPost("login")]
     [ProducesResponseType<AuthResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

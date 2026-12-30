@@ -6,6 +6,8 @@ public sealed class CreateOrderRequest
 {
     public const int MaxItemsPerOrder = 100;
 
+    public Guid? StoreId { get; set; }
+
     [Required]
     [MinLength(1)]
     [MaxLength(MaxItemsPerOrder)]

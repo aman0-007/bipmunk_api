@@ -1,0 +1,55 @@
+CREATE TABLE IF NOT EXISTS Stores (
+    Id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    Code VARCHAR(50) NOT NULL,
+    Name VARCHAR(255) NOT NULL,
+    IsActive BOOLEAN NOT NULL DEFAULT TRUE,
+    CreatedAt TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_stores_code UNIQUE (Code)
+);
+
+INSERT INTO Stores (Id, Code, Name, IsActive)
+VALUES ('00000000-0000-0000-0000-000000000001', 'default', 'Default Store', TRUE)
+ON CONFLICT (Id) DO NOTHING;
+
+ALTER TABLE Products
+    ADD COLUMN IF NOT EXISTS Category VARCHAR(100) NOT NULL DEFAULT 'General',
+    ADD COLUMN IF NOT EXISTS IsActive BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS StoreId UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001' REFERENCES Stores(Id),
+    ADD COLUMN IF NOT EXISTS UpdatedAt TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+CREATE INDEX IF NOT EXISTS ix_products_active_store_category_name
+    ON Products (IsActive, StoreId, Category, Name ASC, Id ASC);
+
+ALTER TABLE Orders
+    ADD COLUMN IF NOT EXISTS SubtotalAmount DECIMAL(18,2) NOT NULL DEFAULT 0 CHECK (SubtotalAmount >= 0),
+    ADD COLUMN IF NOT EXISTS TaxAmount DECIMAL(18,2) NOT NULL DEFAULT 0 CHECK (TaxAmount >= 0),
+    ADD COLUMN IF NOT EXISTS DiscountAmount DECIMAL(18,2) NOT NULL DEFAULT 0 CHECK (DiscountAmount >= 0),
+    ADD COLUMN IF NOT EXISTS StoreId UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001' REFERENCES Stores(Id),
+    ADD COLUMN IF NOT EXISTS ExitedAt TIMESTAMPTZ NULL;
+
+UPDATE Orders
+SET SubtotalAmount = TotalAmount
+WHERE SubtotalAmount = 0 AND TotalAmount > 0;
+
+CREATE INDEX IF NOT EXISTS ix_orders_store_created
+    ON Orders (StoreId, CreatedAt DESC, Id DESC);
+
+CREATE TABLE IF NOT EXISTS AuditLogs (
+    Id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ActorUserId UUID NULL,
+    Action VARCHAR(100) NOT NULL,
+    EntityType VARCHAR(64) NOT NULL,
+    EntityId VARCHAR(128) NULL,
+    Details JSONB NULL,
+    CorrelationId VARCHAR(100) NULL,
+    CreatedAt TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_audit_logs_created
+    ON AuditLogs (CreatedAt DESC, Id DESC);
+
+CREATE INDEX IF NOT EXISTS ix_audit_logs_entity
+    ON AuditLogs (EntityType, EntityId);
+
+CREATE INDEX IF NOT EXISTS ix_audit_logs_action
+    ON AuditLogs (Action, CreatedAt DESC);

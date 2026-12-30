@@ -83,4 +83,27 @@ public sealed class UserRepository : IUserRepository
             return null;
         }
     }
+
+    public async Task<bool> AnonymizeAsync(
+        Guid userId,
+        string anonymizedEmail,
+        string unusablePasswordHash,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            UPDATE Users
+            SET Email = @Email,
+                PasswordHash = @PasswordHash,
+                Role = @Role
+            WHERE Id = @Id;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        var affected = await connection.ExecuteAsync(new CommandDefinition(
+            sql,
+            new { Id = userId, Email = anonymizedEmail, PasswordHash = unusablePasswordHash, Role = Roles.Shopper },
+            cancellationToken: cancellationToken));
+
+        return affected == 1;
+    }
 }

@@ -25,6 +25,34 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    mem_limit: 512m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+  # Optional distributed cache for multi-replica API deployments.
+  # Run with: docker compose --profile redis up -d
+  # And set REDIS_CONNECTION_STRING=redis:6379 in .env
+  redis:
+    profiles: ["redis"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 192m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     logging: *default-logging
@@ -88,6 +116,7 @@ services:
       dockerfile: Dockerfile
       target: api
     restart: unless-stopped
+    stop_grace_period: 25s
     depends_on:
       postgres:
         condition: service_healthy
@@ -102,18 +131,25 @@ services:
       ForwardedHeaders__KnownNetworks__0: ${TRUSTED_PROXY_CIDR:-172.28.0.0/16}
       HttpsRedirection__Enabled: "false"
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-scanandgo};Username=${POSTGRES_USER:-scango};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env};SSL Mode=Prefer;Pooling=true;Maximum Pool Size=100
+      Redis__ConnectionString: ${REDIS_CONNECTION_STRING:-}
       Jwt__Key: ${JWT_KEY:?JWT_KEY must be set to at least 32 characters in .env}
       Jwt__Issuer: ${JWT_ISSUER:-ScanAndGoApi}
       Jwt__Audience: ${JWT_AUDIENCE:-ScanAndGoApp}
       Jwt__ExpiryMinutes: ${JWT_EXPIRY_MINUTES:-60}
       Payment__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:?PAYMENT_WEBHOOK_SECRET must be set to at least 32 characters in .env}
       Payment__WebhookToleranceSeconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:-300}
+      ExitPass__Secret: ${EXIT_PASS_SECRET:?EXIT_PASS_SECRET must be set to at least 32 characters in .env}
+      ExitPass__ExpiryMinutes: ${EXIT_PASS_EXPIRY_MINUTES:-30}
+      Pricing__TaxRate: ${PRICING_TAX_RATE:-0.0}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       Cors__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:8080}
     ports:
       - "127.0.0.1:${API_PORT:-5110}:8080"
     networks:
       - backend
       - edge
+    mem_limit: 512m
+    cpus: 1.0
     read_only: true
     tmpfs:
       - /tmp
@@ -123,9 +159,6 @@ services:
       - no-new-privileges:true
     logging: *default-logging
 
-  # Optional frontend service (points at sibling repo https://github.com/aman0-007/swiftscan by default).
-  # Copy docker/frontend.Dockerfile.example into the frontend repo as Dockerfile, then run:
-  #   docker compose --profile frontend up -d --build
   frontend:
     profiles: ["frontend"]
     build:
@@ -139,6 +172,8 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
     networks:
       - edge
+    mem_limit: 128m
+    cpus: 0.5
     read_only: true
     tmpfs:
       - /tmp
@@ -150,8 +185,6 @@ services:
       - no-new-privileges:true
     logging: *default-logging
 
-  # Optional Nginx API gateway / reverse proxy.
-  # Run with: docker compose --profile proxy up -d
   proxy:
     profiles: ["proxy"]
     image: nginxinc/nginx-unprivileged:1.27-alpine
@@ -166,6 +199,8 @@ services:
     networks:
       edge:
         ipv4_address: 172.28.0.10
+    mem_limit: 128m
+    cpus: 0.5
     read_only: true
     tmpfs:
       - /tmp

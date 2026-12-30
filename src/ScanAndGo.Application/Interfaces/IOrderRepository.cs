@@ -11,11 +11,22 @@ public sealed record PaymentTransitionResult(
     Guid OrderId,
     string OrderStatus);
 
+public sealed record ExitTransitionResult(
+    bool Found,
+    bool NotCompleted,
+    bool AlreadyExited,
+    Guid OrderId,
+    DateTimeOffset? ExitedAt,
+    decimal TotalAmount,
+    int ItemCount);
+
 public interface IOrderRepository
 {
     Task<CheckoutResult> ExecuteCheckoutAsync(
         Guid userId,
+        Guid storeId,
         IReadOnlyList<OrderLineItem> items,
+        decimal taxRate,
         string status,
         string? idempotencyKey,
         DateTimeOffset createdAtUtc,
@@ -31,6 +42,14 @@ public interface IOrderRepository
         Guid userId,
         int page,
         int pageSize,
+        CancellationToken cancellationToken = default);
+
+    Task<PagedResult<OrderResponseDto>> GetAllPagedAsync(
+        int page,
+        int pageSize,
+        string? status = null,
+        Guid? userId = null,
+        Guid? storeId = null,
         CancellationToken cancellationToken = default);
 
     Task<PaymentIntentDto?> AssignOrGetPaymentReferenceAsync(
@@ -49,5 +68,15 @@ public interface IOrderRepository
 
     Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(
         string paymentReference,
+        CancellationToken cancellationToken = default);
+
+    Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default);
+
+    Task<ExitTransitionResult> MarkOrderExitedAsync(
+        Guid orderId,
+        Guid userId,
+        DateTimeOffset exitedAtUtc,
         CancellationToken cancellationToken = default);
 }

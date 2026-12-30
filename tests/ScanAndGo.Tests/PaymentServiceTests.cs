@@ -27,13 +27,16 @@ public sealed class PaymentServiceTests
         public int CompleteCalls { get; private set; }
         public int CancelCalls { get; private set; }
 
-        public Task<CheckoutResult> ExecuteCheckoutAsync(Guid userId, IReadOnlyList<OrderLineItem> items, string status, string? idempotencyKey, DateTimeOffset createdAtUtc, CancellationToken cancellationToken = default)
+        public Task<CheckoutResult> ExecuteCheckoutAsync(Guid userId, Guid storeId, IReadOnlyList<OrderLineItem> items, decimal taxRate, string status, string? idempotencyKey, DateTimeOffset createdAtUtc, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
         public Task<OrderResponseDto?> GetByIdAsync(Guid orderId, Guid userId, bool isAdmin, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
         public Task<PagedResult<OrderResponseDto>> GetByUserIdPagedAsync(Guid userId, int page, int pageSize, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<PagedResult<OrderResponseDto>> GetAllPagedAsync(int page, int pageSize, string? status = null, Guid? userId = null, Guid? storeId = null, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
         public Task<PaymentIntentDto?> AssignOrGetPaymentReferenceAsync(Guid orderId, Guid userId, bool isAdmin, string candidatePaymentReference, string currency, CancellationToken cancellationToken = default)
@@ -50,6 +53,12 @@ public sealed class PaymentServiceTests
             CancelCalls++;
             return Task.FromResult(NextTransition ?? new PaymentTransitionResult(true, false, false, Guid.NewGuid(), OrderStatuses.Cancelled));
         }
+
+        public Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(Guid orderId, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<ExitTransitionResult> MarkOrderExitedAsync(Guid orderId, Guid userId, DateTimeOffset exitedAtUtc, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
     }
 
     private static (string Timestamp, string Signature) Sign(byte[] body, DateTimeOffset timestamp, string secret = TestSecret)
@@ -63,31 +72,32 @@ public sealed class PaymentServiceTests
         return (unix.ToString(), $"sha256={Convert.ToHexString(hash).ToLowerInvariant()}");
     }
 
-    private static (PaymentService Service, FakeOrderRepository Repo, DateTimeOffset Now) CreateSut(string secret = TestSecret)
+    private static (PaymentService Service, FakeOrderRepository Repo, NoOpAuditLogRepository Audit, NoOpAppMetrics Metrics, DateTimeOffset Now) CreateSut(string secret = TestSecret)
     {
         var now = DateTimeOffset.UtcNow;
         var verifier = new HmacPaymentWebhookVerifier(
             Options.Create(new PaymentOptions { WebhookSecret = secret, WebhookToleranceSeconds = 300 }),
             new FakeTimeProvider(now));
         var repo = new FakeOrderRepository();
-        var service = new PaymentService(repo, verifier, NullLogger<PaymentService>.Instance);
-        return (service, repo, now);
+        var audit = new NoOpAuditLogRepository();
+        var metrics = new NoOpAppMetrics();
+        var service = new PaymentService(repo, verifier, audit, new FixedCorrelationIdAccessor(), metrics, NullLogger<PaymentService>.Instance);
+        return (service, repo, audit, metrics, now);
     }
 
     [Fact]
     public async Task CreateOrGetPaymentIntentAsync_CancelledOrder_ThrowsConflictException()
     {
-        var (sut, repo, _) = CreateSut();
+        var (sut, repo, _, _, _) = CreateSut();
         repo.NextIntent = new PaymentIntentDto(Guid.NewGuid(), "pay_1", 10m, "USD", OrderStatuses.Cancelled);
 
-        await Assert.ThrowsAsync<ConflictException>(
-            () => sut.CreateOrGetPaymentIntentAsync(Guid.NewGuid(), Guid.NewGuid(), isAdmin: false));
+        await Assert.ThrowsAsync<ConflictException>(() => sut.CreateOrGetPaymentIntentAsync(Guid.NewGuid(), Guid.NewGuid(), isAdmin: false));
     }
 
     [Fact]
-    public async Task ProcessWebhookAsync_ValidSucceededSignature_CompletesOrder()
+    public async Task ProcessWebhookAsync_ValidSucceededSignature_CompletesOrderAndRecordsAudit()
     {
-        var (sut, repo, now) = CreateSut();
+        var (sut, repo, audit, metrics, now) = CreateSut();
         var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.succeeded","paymentReference":"pay_abc","amount":20.00,"currency":"USD"}""");
         var (ts, sig) = Sign(body, now);
 
@@ -95,13 +105,14 @@ public sealed class PaymentServiceTests
 
         Assert.Equal(OrderStatuses.Completed, result.Status);
         Assert.Equal(1, repo.CompleteCalls);
-        Assert.False(result.AlreadyProcessed);
+        Assert.Equal(1, metrics.PaymentsSucceeded);
+        Assert.Single(audit.Entries, e => e.Action == "payment.succeeded");
     }
 
     [Fact]
     public async Task ProcessWebhookAsync_ValidFailedSignature_CancelsAndRestocks()
     {
-        var (sut, repo, now) = CreateSut();
+        var (sut, repo, audit, metrics, now) = CreateSut();
         var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.failed","paymentReference":"pay_abc","amount":20.00,"currency":"USD"}""");
         var (ts, sig) = Sign(body, now);
 
@@ -109,43 +120,38 @@ public sealed class PaymentServiceTests
 
         Assert.Equal(OrderStatuses.Cancelled, result.Status);
         Assert.Equal(1, repo.CancelCalls);
+        Assert.Equal(1, metrics.PaymentsFailed);
+        Assert.Single(audit.Entries, e => e.Action == "payment.failed");
     }
 
     [Fact]
-    public async Task ProcessWebhookAsync_InvalidOrExpiredSignature_ThrowsUnauthorizedException()
+    public async Task ProcessWebhookAsync_InvalidExpiredOrEmptySecret_ThrowsUnauthorizedException()
     {
-        var (sut, repo, now) = CreateSut();
+        var (sut, repo, _, _, now) = CreateSut();
         var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.succeeded","paymentReference":"pay_abc","amount":20.00,"currency":"USD"}""");
 
-        // Wrong secret
         var (ts1, badSig) = Sign(body, now, "wrong_secret_wrong_secret_wrong_secret");
         await Assert.ThrowsAsync<UnauthorizedException>(() => sut.ProcessWebhookAsync(body, ts1, badSig));
 
-        // Expired timestamp
         var (oldTs, oldSig) = Sign(body, now.AddMinutes(-10));
         await Assert.ThrowsAsync<UnauthorizedException>(() => sut.ProcessWebhookAsync(body, oldTs, oldSig));
+
+        var (noSecretSut, _, _, _, now2) = CreateSut(secret: "");
+        var (ts2, sig2) = Sign(body, now2);
+        await Assert.ThrowsAsync<UnauthorizedException>(() => noSecretSut.ProcessWebhookAsync(body, ts2, sig2));
 
         Assert.Equal(0, repo.CompleteCalls);
     }
 
     [Fact]
-    public async Task ProcessWebhookAsync_EmptyWebhookSecret_FailsClosed()
-    {
-        var (sut, _, now) = CreateSut(secret: "");
-        var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.succeeded","paymentReference":"pay_abc","amount":20.00,"currency":"USD"}""");
-        var (ts, sig) = Sign(body, now);
-
-        await Assert.ThrowsAsync<UnauthorizedException>(() => sut.ProcessWebhookAsync(body, ts, sig));
-    }
-
-    [Fact]
     public async Task ProcessWebhookAsync_AmountMismatch_ThrowsConflictException()
     {
-        var (sut, repo, now) = CreateSut();
+        var (sut, repo, audit, _, now) = CreateSut();
         repo.NextTransition = new PaymentTransitionResult(true, false, true, Guid.NewGuid(), OrderStatuses.Pending);
         var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.succeeded","paymentReference":"pay_abc","amount":1.00,"currency":"USD"}""");
         var (ts, sig) = Sign(body, now);
 
         await Assert.ThrowsAsync<ConflictException>(() => sut.ProcessWebhookAsync(body, ts, sig));
+        Assert.Single(audit.Entries, e => e.Action == "payment.amount_mismatch");
     }
 }

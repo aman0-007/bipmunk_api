@@ -12,6 +12,9 @@ public static class DependencyInjection
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IExitPassService, ExitPassService>();
+        services.AddScoped<IAdminService, AdminService>();
+        services.AddScoped<IUserService, UserService>();
         return services;
     }
 }

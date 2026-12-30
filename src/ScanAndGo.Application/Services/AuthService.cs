@@ -21,17 +21,26 @@ public sealed class AuthService : IAuthService
     private readonly IUserRepository _userRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly ITokenService _tokenService;
+    private readonly IAuditLogRepository _auditLogRepository;
+    private readonly ICorrelationIdAccessor _correlationIdAccessor;
+    private readonly IAppMetrics _metrics;
     private readonly ILogger<AuthService> _logger;
 
     public AuthService(
         IUserRepository userRepository,
         IPasswordHasher passwordHasher,
         ITokenService tokenService,
+        IAuditLogRepository auditLogRepository,
+        ICorrelationIdAccessor correlationIdAccessor,
+        IAppMetrics metrics,
         ILogger<AuthService> logger)
     {
         _userRepository = userRepository;
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
+        _auditLogRepository = auditLogRepository;
+        _correlationIdAccessor = correlationIdAccessor;
+        _metrics = metrics;
         _logger = logger;
     }
 
@@ -47,7 +56,6 @@ public sealed class AuthService : IAuthService
         var normalizedEmail = NormalizeAndValidateEmail(request.Email);
         ValidatePassword(request.Password, requireMinimumLength: true);
 
-        // Always hash before checking existence to minimize timing differences.
         var passwordHash = _passwordHasher.Hash(request.Password);
 
         var exists = await _userRepository.ExistsByEmailAsync(normalizedEmail, cancellationToken);
@@ -71,6 +79,14 @@ public sealed class AuthService : IAuthService
             return new RegisterResponseDto(GenericRegistrationMessage);
         }
 
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            createdId.Value,
+            "user.registered",
+            "User",
+            createdId.Value.ToString(),
+            new { Role = Roles.Shopper },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+
         _logger.LogInformation("New shopper account registered with UserId {UserId}.", createdId.Value);
         return new RegisterResponseDto(GenericRegistrationMessage);
     }
@@ -91,19 +107,41 @@ public sealed class AuthService : IAuthService
         if (user is null)
         {
             _passwordHasher.VerifyDummy(request.Password);
+            _metrics.RecordAuthFailure();
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                null,
+                "auth.login_failed",
+                "User",
+                null,
+                new { Reason = "unknown_account" },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
             _logger.LogWarning("Failed login attempt for unknown account.");
             throw new UnauthorizedException("Invalid email or password.");
         }
 
         if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
         {
+            _metrics.RecordAuthFailure();
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                user.Id,
+                "auth.login_failed",
+                "User",
+                user.Id.ToString(),
+                new { Reason = "invalid_password" },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
             _logger.LogWarning("Failed login attempt for UserId {UserId}.", user.Id);
             throw new UnauthorizedException("Invalid email or password.");
         }
 
         var tokenResult = _tokenService.GenerateToken(user);
-        _logger.LogInformation("UserId {UserId} authenticated successfully.", user.Id);
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            user.Id,
+            "auth.login_succeeded",
+            "User",
+            user.Id.ToString(),
+            CorrelationId: _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
 
+        _logger.LogInformation("UserId {UserId} authenticated successfully.", user.Id);
         return new AuthResponseDto(tokenResult.Token, "Bearer", tokenResult.ExpiresInSeconds);
     }
 

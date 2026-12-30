@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Test & Security Audit
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: scanandgo_test
+          POSTGRES_USER: scango
+          POSTGRES_PASSWORD: ci_test_password_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U scango -d scanandgo_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      DOTNET_ENVIRONMENT: "Development"
+      ConnectionStrings__DefaultConnection: "Host=127.0.0.1;Port=5432;Database=scanandgo_test;Username=scango;Password=ci_test_password_only"
+      TEST_POSTGRES_CONNECTION: "Host=127.0.0.1;Port=5432;Database=scanandgo_test;Username=scango;Password=ci_test_password_only"
+      Seed__AdminPassword: "CiAdminStrongPassword123!"
+      Seed__ShopperPassword: "CiShopperStrongPassword123!"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore ScanAndGo.slnx
+
+      - name: Build solution (Release, warnings as errors)
+        run: dotnet build ScanAndGo.slnx -c Release --no-restore -warnaserror
+
+      - name: Check for vulnerable NuGet packages
+        run: |
+          OUTPUT=$(dotnet list ScanAndGo.slnx package --include-transitive --vulnerable)
+          echo "$OUTPUT"
+          if echo "$OUTPUT" | grep -qE 'Severity|Moderate|High|Critical'; then
+            echo "::error::Vulnerable NuGet package detected!"
+            exit 1
+          fi
+
+      - name: Verify database migrations (up -> seed -> down -> up)
+        run: |
+          dotnet run --project src/ScanAndGo.Migrator/ScanAndGo.Migrator.csproj -c Release --no-build -- up
+          dotnet run --project src/ScanAndGo.Migrator/ScanAndGo.Migrator.csproj -c Release --no-build -- seed
+          dotnet run --project src/ScanAndGo.Migrator/ScanAndGo.Migrator.csproj -c Release --no-build -- down
+          dotnet run --project src/ScanAndGo.Migrator/ScanAndGo.Migrator.csproj -c Release --no-build -- up
+
+      - name: Run unit and PostgreSQL integration tests
+        run: dotnet test ScanAndGo.slnx -c Release --no-build --verbosity normal
+
+  docker-build:
+    name: Docker Build Verification
+    runs-on: ubuntu-latest
+    needs: build-and-test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: api
+          push: false
+          load: true
+          tags: scanandgo-api:ci
+
+      - name: Build Migrator container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: migrator
+          push: false
+          load: true
+          tags: scanandgo-migrator:ci

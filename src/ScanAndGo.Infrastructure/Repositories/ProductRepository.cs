@@ -1,3 +1,4 @@
+using System.Text;
 using Dapper;
 using Npgsql;
 using ScanAndGo.Application.DTOs;
@@ -20,7 +21,7 @@ public sealed class ProductRepository : IProductRepository
     public async Task<Product?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT Id, Barcode, Name, Price, StockQuantity, CreatedAt
+            SELECT Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt
             FROM Products
             WHERE Id = @Id;
             """;
@@ -30,57 +31,89 @@ public sealed class ProductRepository : IProductRepository
             new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Product?> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    public async Task<Product?> GetByBarcodeAsync(
+        string barcode,
+        bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT Id, Barcode, Name, Price, StockQuantity, CreatedAt
+            SELECT Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt
             FROM Products
-            WHERE Barcode = @Barcode;
+            WHERE Barcode = @Barcode
+              AND (@IncludeInactive = TRUE OR IsActive = TRUE);
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         return await connection.QuerySingleOrDefaultAsync<Product>(
-            new CommandDefinition(sql, new { Barcode = barcode }, cancellationToken: cancellationToken));
+            new CommandDefinition(
+                sql,
+                new { Barcode = barcode, IncludeInactive = includeInactive },
+                cancellationToken: cancellationToken));
     }
 
     public async Task<PagedResult<Product>> GetPagedAsync(
-        int page,
-        int pageSize,
+        ProductFilter filter,
         CancellationToken cancellationToken = default)
     {
-        const string countSql = "SELECT COUNT(*) FROM Products;";
-        const string itemsSql = """
-            SELECT Id, Barcode, Name, Price, StockQuantity, CreatedAt
-            FROM Products
+        var conditions = new List<string>();
+        var parameters = new DynamicParameters();
+
+        if (!filter.IncludeInactive)
+        {
+            conditions.Add("IsActive = TRUE");
+        }
+
+        if (filter.StoreId is not null && filter.StoreId != Guid.Empty)
+        {
+            conditions.Add("StoreId = @StoreId");
+            parameters.Add("StoreId", filter.StoreId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Category))
+        {
+            conditions.Add("LOWER(Category) = LOWER(@Category)");
+            parameters.Add("Category", filter.Category);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Search))
+        {
+            conditions.Add("(Name ILIKE @SearchPattern OR Barcode ILIKE @SearchPattern OR Category ILIKE @SearchPattern)");
+            parameters.Add("SearchPattern", $"%{EscapeLikePattern(filter.Search)}%");
+        }
+
+        var whereClause = conditions.Count > 0 ? $" WHERE {string.Join(" AND ", conditions)}" : string.Empty;
+        var countSql = $"SELECT COUNT(*) FROM Products{whereClause};";
+        var itemsSql = $"""
+            SELECT Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt
+            FROM Products{whereClause}
             ORDER BY Name ASC, Id ASC
             LIMIT @Limit OFFSET @Offset;
             """;
 
-        var offset = (page - 1) * pageSize;
+        var offset = (filter.Page - 1) * filter.PageSize;
+        parameters.Add("Limit", filter.PageSize);
+        parameters.Add("Offset", offset);
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         var totalCount = await connection.ExecuteScalarAsync<int>(
-            new CommandDefinition(countSql, cancellationToken: cancellationToken));
+            new CommandDefinition(countSql, parameters, cancellationToken: cancellationToken));
 
         if (totalCount == 0 || offset >= totalCount)
         {
-            return new PagedResult<Product>([], page, pageSize, totalCount);
+            return new PagedResult<Product>([], filter.Page, filter.PageSize, totalCount);
         }
 
         var items = (await connection.QueryAsync<Product>(
-            new CommandDefinition(
-                itemsSql,
-                new { Limit = pageSize, Offset = offset },
-                cancellationToken: cancellationToken))).ToList();
+            new CommandDefinition(itemsSql, parameters, cancellationToken: cancellationToken))).ToList();
 
-        return new PagedResult<Product>(items, page, pageSize, totalCount);
+        return new PagedResult<Product>(items, filter.Page, filter.PageSize, totalCount);
     }
 
     public async Task<Guid> CreateAsync(Product product, CancellationToken cancellationToken = default)
     {
         const string sql = """
-            INSERT INTO Products (Barcode, Name, Price, StockQuantity)
-            VALUES (@Barcode, @Name, @Price, @StockQuantity)
+            INSERT INTO Products (StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive)
+            VALUES (@StoreId, @Barcode, @Name, @Category, @Price, @StockQuantity, @IsActive)
             RETURNING Id;
             """;
 
@@ -94,6 +127,44 @@ public sealed class ProductRepository : IProductRepository
         {
             throw new ConflictException("A product with this barcode already exists.");
         }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            throw new ValidationException("Specified store does not exist.");
+        }
+    }
+
+    public async Task<Product?> UpdateAsync(Product product, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            UPDATE Products
+            SET Name = @Name,
+                Category = @Category,
+                Price = @Price,
+                IsActive = @IsActive,
+                UpdatedAt = NOW()
+            WHERE Id = @Id
+            RETURNING Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<Product>(
+            new CommandDefinition(sql, product, cancellationToken: cancellationToken));
+    }
+
+    public async Task<Product?> SoftDeleteAsync(Guid productId, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            UPDATE Products
+            SET IsActive = FALSE,
+                UpdatedAt = NOW()
+            WHERE Id = @Id
+              AND IsActive = TRUE
+            RETURNING Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<Product>(
+            new CommandDefinition(sql, new { Id = productId }, cancellationToken: cancellationToken));
     }
 
     public async Task<Product?> AdjustStockAtomicAsync(
@@ -103,10 +174,11 @@ public sealed class ProductRepository : IProductRepository
     {
         const string sql = """
             UPDATE Products
-            SET StockQuantity = StockQuantity + @Delta
+            SET StockQuantity = StockQuantity + @Delta,
+                UpdatedAt = NOW()
             WHERE Id = @Id
               AND StockQuantity + @Delta >= 0
-            RETURNING Id, Barcode, Name, Price, StockQuantity, CreatedAt;
+            RETURNING Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt;
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
@@ -115,5 +187,21 @@ public sealed class ProductRepository : IProductRepository
                 sql,
                 new { Id = productId, Delta = delta },
                 cancellationToken: cancellationToken));
+    }
+
+    private static string EscapeLikePattern(string input)
+    {
+        var sb = new StringBuilder(input.Length);
+        foreach (var ch in input)
+        {
+            if (ch is '\\' or '%' or '_')
+            {
+                sb.Append('\\');
+            }
+
+            sb.Append(ch);
+        }
+
+        return sb.ToString();
     }
 }

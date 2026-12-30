@@ -22,15 +22,24 @@ public sealed class PaymentService : IPaymentService
 
     private readonly IOrderRepository _orderRepository;
     private readonly IPaymentWebhookVerifier _webhookVerifier;
+    private readonly IAuditLogRepository _auditLogRepository;
+    private readonly ICorrelationIdAccessor _correlationIdAccessor;
+    private readonly IAppMetrics _metrics;
     private readonly ILogger<PaymentService> _logger;
 
     public PaymentService(
         IOrderRepository orderRepository,
         IPaymentWebhookVerifier webhookVerifier,
+        IAuditLogRepository auditLogRepository,
+        ICorrelationIdAccessor correlationIdAccessor,
+        IAppMetrics metrics,
         ILogger<PaymentService> logger)
     {
         _orderRepository = orderRepository;
         _webhookVerifier = webhookVerifier;
+        _auditLogRepository = auditLogRepository;
+        _correlationIdAccessor = correlationIdAccessor;
+        _metrics = metrics;
         _logger = logger;
     }
 
@@ -63,10 +72,6 @@ public sealed class PaymentService : IPaymentService
         {
             throw new ConflictException("Cannot initiate payment for a cancelled order.");
         }
-
-        _logger.LogInformation(
-            "Payment intent ready for OrderId {OrderId} with reference {PaymentReference}.",
-            intent.OrderId, intent.PaymentReference);
 
         return intent;
     }
@@ -146,15 +151,36 @@ public sealed class PaymentService : IPaymentService
 
         if (transition.AmountMismatch)
         {
-            _logger.LogWarning(
-                "Payment amount mismatch for OrderId {OrderId} (ref {PaymentReference}).",
-                transition.OrderId, paymentRef);
+            _metrics.RecordPaymentFailed();
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                null,
+                "payment.amount_mismatch",
+                "Order",
+                transition.OrderId.ToString(),
+                new { PaymentReference = paymentRef, ProvidedAmount = webhookEvent.Amount },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
             throw new ConflictException("Paid amount does not match the order total.");
         }
 
-        _logger.LogInformation(
-            "Processed payment webhook {EventType} for OrderId {OrderId}: Status {Status}, AlreadyProcessed {AlreadyProcessed}.",
-            eventType, transition.OrderId, transition.OrderStatus, transition.AlreadyProcessed);
+        if (!transition.AlreadyProcessed)
+        {
+            if (eventType == EventSucceeded)
+            {
+                _metrics.RecordPaymentSucceeded();
+            }
+            else
+            {
+                _metrics.RecordPaymentFailed();
+            }
+
+            await _auditLogRepository.AppendAsync(new AuditLogEntry(
+                null,
+                eventType,
+                "Order",
+                transition.OrderId.ToString(),
+                new { PaymentReference = paymentRef, NewStatus = transition.OrderStatus },
+                _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+        }
 
         return new PaymentWebhookResult(
             transition.OrderStatus,

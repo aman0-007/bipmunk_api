@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -5,11 +6,11 @@ using ScanAndGo.Application.DTOs;
 using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces.Services;
 using ScanAndGo.Domain.Constants;
-using System.Security.Claims;
 
 namespace ScanAndGo.API.Controllers;
 
 [ApiController]
+[Route("api/v1")]
 [Route("api")]
 public sealed class PaymentsController : ControllerBase
 {

@@ -1,12 +1,15 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ScanAndGo.Application.DTOs;
+using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces.Services;
 using ScanAndGo.Domain.Constants;
 
 namespace ScanAndGo.API.Controllers;
 
 [ApiController]
+[Route("api/v1/[controller]")]
 [Route("api/[controller]")]
 [Authorize]
 public sealed class ProductsController : ControllerBase
@@ -24,9 +27,15 @@ public sealed class ProductsController : ControllerBase
     public async Task<ActionResult<PagedResult<ProductDto>>> GetProducts(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? category = null,
+        [FromQuery] Guid? storeId = null,
+        [FromQuery] bool includeInactive = false,
         CancellationToken cancellationToken = default)
     {
-        var products = await _productService.GetProductsAsync(page, pageSize, cancellationToken);
+        var allowInactive = includeInactive && User.IsInRole(Roles.Admin);
+        var filter = new ProductFilter(page, pageSize, search, category, storeId, allowInactive);
+        var products = await _productService.GetProductsAsync(filter, cancellationToken);
         return Ok(products);
     }
 
@@ -39,7 +48,7 @@ public sealed class ProductsController : ControllerBase
         string barcode,
         CancellationToken cancellationToken)
     {
-        var product = await _productService.GetByBarcodeAsync(barcode, cancellationToken);
+        var product = await _productService.GetByBarcodeAsync(barcode, User.IsInRole(Roles.Admin), cancellationToken);
         return Ok(product);
     }
 
@@ -54,8 +63,34 @@ public sealed class ProductsController : ControllerBase
         [FromBody] CreateProductRequest request,
         CancellationToken cancellationToken)
     {
-        var created = await _productService.CreateProductAsync(request, cancellationToken);
+        var created = await _productService.CreateProductAsync(request, GetOptionalUserId(), cancellationToken);
         return CreatedAtAction(nameof(GetProductByBarcode), new { barcode = created.Barcode }, created);
+    }
+
+    [HttpPut("{id:guid}")]
+    [Authorize(Roles = Roles.Admin)]
+    [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProductDto>> UpdateProduct(
+        Guid id,
+        [FromBody] UpdateProductRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await _productService.UpdateProductAsync(id, request, GetOptionalUserId(), cancellationToken);
+        return Ok(updated);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Roles = Roles.Admin)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteProduct(Guid id, CancellationToken cancellationToken)
+    {
+        await _productService.DeleteProductAsync(id, GetOptionalUserId(), cancellationToken);
+        return NoContent();
     }
 
     [HttpPatch("{id:guid}/stock")]
@@ -71,7 +106,14 @@ public sealed class ProductsController : ControllerBase
         [FromBody] UpdateStockRequest request,
         CancellationToken cancellationToken)
     {
-        var updated = await _productService.AdjustStockAsync(id, request, cancellationToken);
+        var updated = await _productService.AdjustStockAsync(id, request, GetOptionalUserId(), cancellationToken);
         return Ok(updated);
+    }
+
+    private Guid GetOptionalUserId()
+    {
+        var userIdValue = User.FindFirstValue("sub")
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+        return Guid.TryParse(userIdValue, out var id) ? id : throw new UnauthorizedException("Invalid user claim.");
     }
 }

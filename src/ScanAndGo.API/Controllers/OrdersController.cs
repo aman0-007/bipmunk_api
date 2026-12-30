@@ -10,15 +10,18 @@ using ScanAndGo.Domain.Constants;
 namespace ScanAndGo.API.Controllers;
 
 [ApiController]
+[Route("api/v1/[controller]")]
 [Route("api/[controller]")]
 [Authorize]
 public sealed class OrdersController : ControllerBase
 {
     private readonly IOrderService _orderService;
+    private readonly IExitPassService _exitPassService;
 
-    public OrdersController(IOrderService orderService)
+    public OrdersController(IOrderService orderService, IExitPassService exitPassService)
     {
         _orderService = orderService;
+        _exitPassService = exitPassService;
     }
 
     [HttpPost]
@@ -68,6 +71,35 @@ public sealed class OrdersController : ControllerBase
         var isAdmin = User.IsInRole(Roles.Admin);
         var order = await _orderService.GetOrderByIdAsync(id, userId, isAdmin, cancellationToken);
         return Ok(order);
+    }
+
+    [HttpPost("{id:guid}/exit-pass")]
+    [ProducesResponseType<ExitPassDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ExitPassDto>> IssueExitPass(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetUserIdFromToken();
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var pass = await _exitPassService.IssueExitPassAsync(id, userId, isAdmin, cancellationToken);
+        return Ok(pass);
+    }
+
+    [HttpPost("verify-exit")]
+    [Authorize(Roles = Roles.Admin)]
+    [ProducesResponseType<ExitVerificationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ExitVerificationResult>> VerifyExitPass(
+        [FromBody] VerifyExitRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var staffUserId = GetUserIdFromToken();
+        var result = await _exitPassService.VerifyAndConsumeExitPassAsync(request, staffUserId, cancellationToken);
+        return Ok(result);
     }
 
     private Guid GetUserIdFromToken()

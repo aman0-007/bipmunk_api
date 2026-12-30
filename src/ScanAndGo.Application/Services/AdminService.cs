@@ -1,0 +1,92 @@
+using ScanAndGo.Application.DTOs;
+using ScanAndGo.Application.Exceptions;
+using ScanAndGo.Application.Interfaces;
+using ScanAndGo.Application.Interfaces.Services;
+using ScanAndGo.Domain.Constants;
+
+namespace ScanAndGo.Application.Services;
+
+public sealed class AdminService : IAdminService
+{
+    private const int DefaultPageSize = 20;
+    private const int MaxPageSize = 100;
+
+    private readonly IOrderRepository _orderRepository;
+    private readonly IAuditLogRepository _auditLogRepository;
+    private readonly ICorrelationIdAccessor _correlationIdAccessor;
+
+    public AdminService(
+        IOrderRepository orderRepository,
+        IAuditLogRepository auditLogRepository,
+        ICorrelationIdAccessor correlationIdAccessor)
+    {
+        _orderRepository = orderRepository;
+        _auditLogRepository = auditLogRepository;
+        _correlationIdAccessor = correlationIdAccessor;
+    }
+
+    public async Task<PagedResult<OrderResponseDto>> GetOrdersAsync(
+        int page = 1,
+        int pageSize = DefaultPageSize,
+        string? status = null,
+        Guid? userId = null,
+        Guid? storeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var safePage = Math.Max(1, page);
+        var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+
+        string? normalizedStatus = null;
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            normalizedStatus = status.Trim();
+            if (normalizedStatus is not (OrderStatuses.Pending or OrderStatuses.Completed or OrderStatuses.Cancelled))
+            {
+                throw new ValidationException("Invalid order status filter.");
+            }
+        }
+
+        return await _orderRepository.GetAllPagedAsync(
+            safePage, safePageSize, normalizedStatus, userId, storeId, cancellationToken);
+    }
+
+    public async Task CancelOrderAsync(Guid orderId, Guid adminUserId, CancellationToken cancellationToken = default)
+    {
+        if (orderId == Guid.Empty)
+        {
+            throw new ValidationException("A valid order ID is required.");
+        }
+
+        var result = await _orderRepository.CancelOrderByIdWithRestockAsync(orderId, cancellationToken);
+        if (!result.Found)
+        {
+            throw new NotFoundException("Order was not found.");
+        }
+
+        if (result.AlreadyProcessed)
+        {
+            throw new ConflictException($"Order cannot be cancelled because its status is '{result.OrderStatus}'.");
+        }
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            adminUserId,
+            "order.cancelled_by_admin",
+            "Order",
+            orderId.ToString(),
+            new { NewStatus = result.OrderStatus },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+    }
+
+    public async Task<PagedResult<AuditLogDto>> GetAuditLogsAsync(
+        int page = 1,
+        int pageSize = DefaultPageSize,
+        string? action = null,
+        CancellationToken cancellationToken = default)
+    {
+        var safePage = Math.Max(1, page);
+        var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var safeAction = string.IsNullOrWhiteSpace(action) ? null : action.Trim();
+
+        return await _auditLogRepository.GetPagedAsync(safePage, safePageSize, safeAction, cancellationToken);
+    }
+}

@@ -8,4 +8,9 @@ public interface IUserRepository
     Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default);
     Task<bool> ExistsByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default);
     Task<Guid?> TryCreateAsync(User user, CancellationToken cancellationToken = default);
+    Task<bool> AnonymizeAsync(
+        Guid userId,
+        string anonymizedEmail,
+        string unusablePasswordHash,
+        CancellationToken cancellationToken = default);
 }
