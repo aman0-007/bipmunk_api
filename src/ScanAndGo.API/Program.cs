@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -6,7 +7,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -176,10 +177,29 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("postgresql", tags: ["ready"]);
 
-// 10. Swagger (Development only)
+// 10. Swagger / OpenAPI (Development only; shows canonical /api/v1 routes without duplicates)
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "ScanAndGo API", Version = "v1" });
+    c.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "ScanAndGo API",
+        Version = "v1",
+        Description = "Scan & Go retail checkout API with JWT authentication, idempotent orders, " +
+                      "HMAC-signed payment webhooks, single-use exit QR verification, admin operations, and audit logging."
+    });
+
+    c.DocInclusionPredicate((docName, apiDesc) =>
+    {
+        var path = apiDesc.RelativePath ?? string.Empty;
+        return docName == "v1" && path.StartsWith("api/v1/", StringComparison.OrdinalIgnoreCase);
+    });
+
+    var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";
+    var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
+    if (File.Exists(xmlPath))
+    {
+        c.IncludeXmlComments(xmlPath);
+    }
 
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
@@ -191,19 +211,9 @@ builder.Services.AddSwaggerGen(c =>
         Description = "Enter a valid JWT bearer token."
     });
 
-    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    c.AddSecurityRequirement(document => new OpenApiSecurityRequirement
     {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = "Bearer"
-                }
-            },
-            Array.Empty<string>()
-        }
+        [new OpenApiSecuritySchemeReference("Bearer", document)] = []
     });
 });
 
@@ -220,7 +230,11 @@ if (builder.Configuration.GetValue("ForwardedHeaders:Enabled", false))
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
-    app.UseSwaggerUI();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "ScanAndGo API v1");
+        options.DocumentTitle = "ScanAndGo API v1 Docs";
+    });
 }
 else
 {
