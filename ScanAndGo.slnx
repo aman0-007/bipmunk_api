@@ -6,4 +6,7 @@
     <Project Path="src/ScanAndGo.Infrastructure/ScanAndGo.Infrastructure.csproj" />
     <Project Path="src/ScanAndGo.Migrator/ScanAndGo.Migrator.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ScanAndGo.Tests/ScanAndGo.Tests.csproj" />
+  </Folder>
 </Solution>

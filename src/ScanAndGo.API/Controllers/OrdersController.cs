@@ -1,51 +1,85 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using ScanAndGo.Application.DTOs;
+using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces.Services;
+using ScanAndGo.Domain.Constants;
 
-namespace ScanAndGo.API.Controllers
+namespace ScanAndGo.API.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+public sealed class OrdersController : ControllerBase
 {
-    [ApiController]
-    [Route("api/[controller]")]
-    [Authorize] // 🔒 This locks down the ENTIRE controller. You MUST have a token.
-    public class OrdersController : ControllerBase
+    private readonly IOrderService _orderService;
+
+    public OrdersController(IOrderService orderService)
     {
-        private readonly IOrderService _orderService;
+        _orderService = orderService;
+    }
 
-        public OrdersController(IOrderService orderService)
+    [HttpPost]
+    [EnableRateLimiting("checkout")]
+    [ProducesResponseType<OrderResponseDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<OrderResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<OrderResponseDto>> CreateOrder(
+        [FromBody] CreateOrderRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetUserIdFromToken();
+        var result = await _orderService.CheckoutAsync(userId, request, idempotencyKey, cancellationToken);
+
+        return result.Created
+            ? CreatedAtAction(nameof(GetOrderById), new { id = result.Order.Id }, result.Order)
+            : Ok(result.Order);
+    }
+
+    [HttpGet]
+    [ProducesResponseType<PagedResult<OrderResponseDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<PagedResult<OrderResponseDto>>> GetMyOrders(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetUserIdFromToken();
+        var orders = await _orderService.GetUserOrdersAsync(userId, page, pageSize, cancellationToken);
+        return Ok(orders);
+    }
+
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType<OrderResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<OrderResponseDto>> GetOrderById(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetUserIdFromToken();
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var order = await _orderService.GetOrderByIdAsync(id, userId, isAdmin, cancellationToken);
+        return Ok(order);
+    }
+
+    private Guid GetUserIdFromToken()
+    {
+        var userIdValue = User.FindFirstValue("sub")
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (!Guid.TryParse(userIdValue, out var userId) || userId == Guid.Empty)
         {
-            _orderService = orderService;
+            throw new UnauthorizedException("Authenticated user identifier claim is missing or invalid.");
         }
 
-        // Helper to extract the secure User ID from the JWT Token
-        private Guid GetUserIdFromToken()
-        {
-            var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            return Guid.Parse(userIdString!);
-        }
-
-        [HttpPost("checkout")]
-        public async Task<IActionResult> Checkout([FromBody] CreateOrderRequest request)
-        {
-            try
-            {
-                Guid secureUserId = GetUserIdFromToken();
-                var response = await _orderService.CheckoutAsync(secureUserId, request);
-                return Ok(response);
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
-        }
-
-        [HttpGet("my-orders")]
-        public async Task<IActionResult> GetMyOrders()
-        {
-            Guid secureUserId = GetUserIdFromToken();
-            var orders = await _orderService.GetUserOrdersAsync(secureUserId);
-            return Ok(orders);
-        }
+        return userId;
     }
 }

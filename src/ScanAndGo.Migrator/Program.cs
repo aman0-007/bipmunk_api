@@ -1,56 +1,93 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Infrastructure.Data;
+using ScanAndGo.Infrastructure.Security;
 
-// Correct path: step up one level from ScanAndGo.Migrator into src, then into ScanAndGo.API
-string apiProjectPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "ScanAndGo.API"));
+if (args.Length == 0)
+{
+    Console.Error.WriteLine("Usage: dotnet run -- <command>");
+    Console.Error.WriteLine("Commands available: 'up', 'down', 'seed'");
+    return 1;
+}
 
-var configuration = new ConfigurationBuilder()
-    .SetBasePath(apiProjectPath)
-    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
-    .Build();
+var command = args[0].Trim().ToLowerInvariant();
+if (command is not ("up" or "down" or "seed"))
+{
+    Console.Error.WriteLine($"Unknown command: '{command}'. Available commands: 'up', 'down', 'seed'.");
+    return 1;
+}
 
-// Setup Dependency Injection container
+var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
+    ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
+    ?? "Production";
+
+var configBuilder = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+    .AddJsonFile($"appsettings.{environment}.json", optional: true, reloadOnChange: false);
+
+var apiProjectPath = ResolveOptionalApiConfigPath();
+if (apiProjectPath is not null)
+{
+    configBuilder
+        .AddJsonFile(Path.Combine(apiProjectPath, "appsettings.json"), optional: true, reloadOnChange: false)
+        .AddJsonFile(Path.Combine(apiProjectPath, $"appsettings.{environment}.json"), optional: true, reloadOnChange: false);
+}
+
+configBuilder.AddEnvironmentVariables();
+var configuration = configBuilder.Build();
+
 var services = new ServiceCollection();
 services.AddSingleton<IConfiguration>(configuration);
+services.AddLogging(configure => configure.AddConsole());
 services.AddSingleton<DbConnectionFactory>();
+services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
 services.AddTransient<DatabaseMigration>();
 services.AddTransient<DatabaseSeeder>();
 
-services.AddLogging(configure => configure.AddConsole());
+await using var serviceProvider = services.BuildServiceProvider();
+var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("ScanAndGo.Migrator");
 
-var serviceProvider = services.BuildServiceProvider();
-
-// Parse CLI arguments
-if (args.Length == 0)
+using var cts = new CancellationTokenSource();
+Console.CancelKeyPress += (_, eventArgs) =>
 {
-    Console.WriteLine("Usage: dotnet run -- <command>");
-    Console.WriteLine("Commands available: 'up', 'down', 'seed'");
-    return;
-}
-
-string command = args[0].ToLower();
+    eventArgs.Cancel = true;
+    cts.Cancel();
+};
 
 try
 {
-    if (command == "up" || command == "down")
+    switch (command)
     {
-        var migrator = serviceProvider.GetRequiredService<DatabaseMigration>();
-        migrator.RunLatest(command);
+        case "up":
+        case "down":
+            var migrator = serviceProvider.GetRequiredService<DatabaseMigration>();
+            await migrator.RunAsync(command, cts.Token);
+            break;
+
+        case "seed":
+            var seeder = serviceProvider.GetRequiredService<DatabaseSeeder>();
+            await seeder.RunAsync(cts.Token);
+            break;
     }
-    else if (command == "seed")
-    {
-        var seeder = serviceProvider.GetRequiredService<DatabaseSeeder>();
-        seeder.Run();
-    }
-    else
-    {
-        Console.WriteLine($"Unknown command: {command}");
-    }
+
+    return 0;
 }
 catch (Exception ex)
 {
-    Console.WriteLine($"Execution failed: {ex.Message}");
+    logger.LogError(ex, "Migrator command '{Command}' failed.", command);
+    return 1;
 }
 
+static string? ResolveOptionalApiConfigPath()
+{
+    var candidates = new[]
+    {
+        Path.Combine(Directory.GetCurrentDirectory(), "src", "ScanAndGo.API"),
+        Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "ScanAndGo.API"))
+    };
+
+    return candidates.FirstOrDefault(path => File.Exists(Path.Combine(path, "appsettings.json")));
+}

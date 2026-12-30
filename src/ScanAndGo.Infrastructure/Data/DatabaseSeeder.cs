@@ -1,44 +1,92 @@
-using System.Data;
 using Dapper;
-using BCrypt.Net;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using ScanAndGo.Application.Interfaces;
+using ScanAndGo.Domain.Constants;
 
-namespace ScanAndGo.Infrastructure.Data
+namespace ScanAndGo.Infrastructure.Data;
+
+public sealed class DatabaseSeeder
 {
-    public class DatabaseSeeder
-    {
-        private readonly DbConnectionFactory _connectionFactory;
+    private readonly DbConnectionFactory _connectionFactory;
+    private readonly IPasswordHasher _passwordHasher;
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<DatabaseSeeder> _logger;
 
-        public DatabaseSeeder(DbConnectionFactory connectionFactory)
+    public DatabaseSeeder(
+        DbConnectionFactory connectionFactory,
+        IPasswordHasher passwordHasher,
+        IConfiguration configuration,
+        ILogger<DatabaseSeeder> logger)
+    {
+        _connectionFactory = connectionFactory;
+        _passwordHasher = passwordHasher;
+        _configuration = configuration;
+        _logger = logger;
+    }
+
+    public async Task RunAsync(CancellationToken cancellationToken = default)
+    {
+        var environment = _configuration["DOTNET_ENVIRONMENT"]
+            ?? _configuration["ASPNETCORE_ENVIRONMENT"]
+            ?? "Production";
+
+        var adminPassword = _configuration["Seed:AdminPassword"];
+        var shopperPassword = _configuration["Seed:ShopperPassword"];
+
+        if (string.Equals(environment, "Production", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(adminPassword) || string.IsNullOrWhiteSpace(shopperPassword)))
         {
-            _connectionFactory = connectionFactory;
+            throw new InvalidOperationException(
+                "Refusing to seed default credentials in Production. Set Seed:AdminPassword and Seed:ShopperPassword via environment variables or secret storage.");
         }
 
-        public void Run()
+        if (string.IsNullOrWhiteSpace(adminPassword) || string.IsNullOrWhiteSpace(shopperPassword))
         {
-            Console.WriteLine("Seeding database with realistic dummy data...");
-            using IDbConnection connection = _connectionFactory.CreateConnection();
+            _logger.LogWarning(
+                "Seed:AdminPassword or Seed:ShopperPassword not configured. Skipping user seeding in {Environment}. " +
+                "Provide them via environment variables or user secrets to seed sample accounts.",
+                environment);
+        }
 
-            // 1. Seed Users (FIXED: Now using actual BCrypt hashes)
-            string insertUserSql = @"
-                INSERT INTO Users (Email, PasswordHash, Role) 
-                VALUES (@Email, @PasswordHash, @Role) 
-                ON CONFLICT (Email) DO NOTHING;";
+        if (!string.IsNullOrWhiteSpace(adminPassword) && !string.IsNullOrWhiteSpace(shopperPassword))
+        {
+            ValidateSeedPassword(adminPassword, "Seed:AdminPassword");
+            ValidateSeedPassword(shopperPassword, "Seed:ShopperPassword");
+        }
 
-            var users = new[]
+        _logger.LogInformation("Seeding database...");
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(adminPassword) && !string.IsNullOrWhiteSpace(shopperPassword))
             {
-                // Password for admin: "admin123"
-                new { Email = "admin@scanandgo.com", PasswordHash = BCrypt.Net.BCrypt.HashPassword("admin123"), Role = "Admin" },
-                
-                // Password for shopper: "shopper123"
-                new { Email = "shopper@scanandgo.com", PasswordHash = BCrypt.Net.BCrypt.HashPassword("shopper123"), Role = "Shopper" }
-            };
-            connection.Execute(insertUserSql, users);
+                const string insertUserSql = """
+                    INSERT INTO Users (Email, PasswordHash, Role)
+                    VALUES (@Email, @PasswordHash, @Role)
+                    ON CONFLICT DO NOTHING;
+                    """;
 
-            // 2. Seed Realistic Products
-            string insertProductSql = @"
-                INSERT INTO Products (Barcode, Name, Price, StockQuantity) 
-                VALUES (@Barcode, @Name, @Price, @StockQuantity) 
-                ON CONFLICT (Barcode) DO NOTHING;";
+                var adminEmail = (_configuration["Seed:AdminEmail"] ?? "admin@scanandgo.com").Trim().ToLowerInvariant();
+                var shopperEmail = (_configuration["Seed:ShopperEmail"] ?? "shopper@scanandgo.com").Trim().ToLowerInvariant();
+
+                var users = new[]
+                {
+                    new { Email = adminEmail, PasswordHash = _passwordHasher.Hash(adminPassword), Role = Roles.Admin },
+                    new { Email = shopperEmail, PasswordHash = _passwordHasher.Hash(shopperPassword), Role = Roles.Shopper }
+                };
+
+                await connection.ExecuteAsync(new CommandDefinition(
+                    insertUserSql, users, transaction, cancellationToken: cancellationToken));
+            }
+
+            const string insertProductSql = """
+                INSERT INTO Products (Barcode, Name, Price, StockQuantity)
+                VALUES (@Barcode, @Name, @Price, @StockQuantity)
+                ON CONFLICT (Barcode) DO NOTHING;
+                """;
 
             var products = new[]
             {
@@ -46,16 +94,43 @@ namespace ScanAndGo.Infrastructure.Data
                 new { Barcode = "987654321098", Name = "Whole Milk 1 Gallon", Price = 3.49m, StockQuantity = 85 },
                 new { Barcode = "456789123456", Name = "Artisan Whole Wheat Bread", Price = 5.99m, StockQuantity = 40 },
                 new { Barcode = "112233445566", Name = "Free-Range Large Eggs (12pk)", Price = 6.49m, StockQuantity = 120 },
-                new { Barcode = "665544332211", Name = "Columbian Roast Coffee Beans", Price = 14.99m, StockQuantity = 60 },
+                new { Barcode = "665544332211", Name = "Colombian Roast Coffee Beans", Price = 14.99m, StockQuantity = 60 },
                 new { Barcode = "998877665544", Name = "Sharp Cheddar Cheese Block", Price = 7.25m, StockQuantity = 90 },
                 new { Barcode = "445566778899", Name = "Sparkling Mineral Water (6pk)", Price = 4.50m, StockQuantity = 200 },
                 new { Barcode = "334455667788", Name = "Himalayan Pink Salt", Price = 3.99m, StockQuantity = 45 }
             };
-            
-            // Dapper automatically loops through the array and inserts each one safely
-            connection.Execute(insertProductSql, products);
-            
-            Console.WriteLine("Database seeding completed successfully!");
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                insertProductSql, products, transaction, cancellationToken: cancellationToken));
+
+            await transaction.CommitAsync(cancellationToken);
+            _logger.LogInformation("Database seeding completed successfully.");
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (Exception rollbackEx)
+            {
+                _logger.LogError(rollbackEx, "Failed to roll back seed transaction after error: {OriginalError}", ex.Message);
+            }
+
+            throw;
+        }
+    }
+
+    private static void ValidateSeedPassword(string password, string settingName)
+    {
+        if (password.Length < 8)
+        {
+            throw new InvalidOperationException($"{settingName} must be at least 8 characters long.");
+        }
+
+        if (System.Text.Encoding.UTF8.GetByteCount(password) > 72)
+        {
+            throw new InvalidOperationException($"{settingName} must not exceed 72 UTF-8 bytes.");
         }
     }
 }

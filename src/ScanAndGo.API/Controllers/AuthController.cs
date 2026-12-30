@@ -1,90 +1,52 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.IdentityModel.Tokens;
-using ScanAndGo.Application.Interfaces;
-using ScanAndGo.Domain.Entities;
-using BCrypt.Net;
+using Microsoft.AspNetCore.RateLimiting;
+using ScanAndGo.Application.DTOs;
+using ScanAndGo.Application.Interfaces.Services;
 
-namespace ScanAndGo.API.Controllers
+namespace ScanAndGo.API.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+[EnableRateLimiting("auth")]
+[AllowAnonymous]
+public sealed class AuthController : ControllerBase
 {
-    [ApiController]
-    [Route("api/[controller]")]
-    public class AuthController : ControllerBase
+    private readonly IAuthService _authService;
+
+    public AuthController(IAuthService authService)
     {
-        private readonly IUserRepository _userRepository;
-        private readonly IConfiguration _config;
+        _authService = authService;
+    }
 
-        public AuthController(IUserRepository userRepository, IConfiguration config)
-        {
-            _userRepository = userRepository;
-            _config = config;
-        }
+    /// <summary>
+    /// Registers a new shopper account. Always returns a generic accepted response to prevent email enumeration.
+    /// </summary>
+    [HttpPost("register")]
+    [ProducesResponseType<RegisterResponseDto>(StatusCodes.Status202Accepted)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<RegisterResponseDto>> Register(
+        [FromBody] RegisterRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _authService.RegisterAsync(request, cancellationToken);
+        return Accepted(result);
+    }
 
-        public class LoginRequest { public string Email { get; set; } = string.Empty; public string Password { get; set; } = string.Empty; }
-        
-        public class RegisterRequest { public string Email { get; set; } = string.Empty; public string Password { get; set; } = string.Empty; public string Role { get; set; } = "Shopper"; }
-
-        [HttpPost("register")]
-        public async Task<IActionResult> Register([FromBody] RegisterRequest request)
-        {
-            // 1. Check if the email is already in use
-            var existingUser = await _userRepository.GetByEmailAsync(request.Email);
-            if (existingUser != null)
-            {
-                return BadRequest(new { message = "Email is already registered." });
-            }
-
-            // 2. Hash the password. BCrypt automatically generates a salt and embeds it in the hash.
-            string passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
-
-            // 3. Create the user object
-            var newUser = new User
-            {
-                Email = request.Email,
-                PasswordHash = passwordHash,
-                // Default to Shopper if no role is provided
-                Role = string.IsNullOrWhiteSpace(request.Role) ? "Shopper" : request.Role 
-            };
-
-            // 4. Save to database
-            await _userRepository.CreateAsync(newUser);
-
-            return Ok(new { message = "User registered successfully." });
-        }
-
-        [HttpPost("login")]
-        public async Task<IActionResult> Login([FromBody] LoginRequest request)
-        {
-            var user = await _userRepository.GetByEmailAsync(request.Email);
-            
-            // 1. Verify user exists and the BCrypt hash matches the provided password
-            if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
-            {
-                return Unauthorized(new { message = "Invalid email or password." });
-            }
-
-            // 2. Generate JWT Token
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]!));
-            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-            var claims = new[]
-            {
-                new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-                new Claim(JwtRegisteredClaimNames.Email, user.Email),
-                new Claim(ClaimTypes.Role, user.Role)
-            };
-
-            var token = new JwtSecurityToken(
-                issuer: _config["Jwt:Issuer"],
-                audience: _config["Jwt:Audience"],
-                claims: claims,
-                expires: DateTime.UtcNow.AddDays(7),
-                signingCredentials: creds
-            );
-
-            return Ok(new { token = new JwtSecurityTokenHandler().WriteToken(token) });
-        }
+    /// <summary>
+    /// Authenticates a user and returns a short-lived JWT access token.
+    /// </summary>
+    [HttpPost("login")]
+    [ProducesResponseType<AuthResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<AuthResponseDto>> Login(
+        [FromBody] LoginRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _authService.LoginAsync(request, cancellationToken);
+        return Ok(result);
     }
 }

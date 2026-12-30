@@ -1,0 +1,37 @@
+## .NET build artifacts
+bin/
+obj/
+out/
+artifacts/
+*.dll
+*.exe
+*.pdb
+*.user
+*.suo
+*.cache
+*.FileListAbsolute.txt
+project.assets.json
+project.nuget.cache
+*.nuget.props
+*.nuget.targets
+*.nuget.dgspec.json
+
+## IDE / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+## Test results & coverage
+TestResults/
+coverage/
+*.trx
+*.coverage
+
+## Secrets & local overrides
+appsettings.Local.json
+secrets.json
+.env
+.env.*
+!.env.example

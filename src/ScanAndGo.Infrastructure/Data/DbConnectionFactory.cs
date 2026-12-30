@@ -1,23 +1,29 @@
-using System.Data;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 
-namespace ScanAndGo.Infrastructure.Data
+namespace ScanAndGo.Infrastructure.Data;
+
+public sealed class DbConnectionFactory : IAsyncDisposable
 {
-    public class DbConnectionFactory
+    private readonly NpgsqlDataSource _dataSource;
+
+    public DbConnectionFactory(IConfiguration configuration)
     {
-        private readonly string _connectionString;
-
-        public DbConnectionFactory(IConfiguration configuration)
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString))
         {
-            _connectionString = configuration.GetConnectionString("DefaultConnection") 
-                ?? throw new ArgumentNullException("DefaultConnection string is missing in configuration.");
+            throw new InvalidOperationException(
+                "ConnectionStrings:DefaultConnection is missing or empty in configuration.");
         }
 
-        public IDbConnection CreateConnection()
-        {
-            return new NpgsqlConnection(_connectionString);
-        }
+        _dataSource = NpgsqlDataSource.Create(connectionString);
     }
-}
 
+    public NpgsqlDataSource DataSource => _dataSource;
+
+    public ValueTask<NpgsqlConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
+        => _dataSource.OpenConnectionAsync(cancellationToken);
+
+    public ValueTask DisposeAsync()
+        => _dataSource.DisposeAsync();
+}

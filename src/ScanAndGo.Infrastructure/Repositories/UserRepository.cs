@@ -1,45 +1,86 @@
-using System.Data;
 using Dapper;
+using Npgsql;
 using ScanAndGo.Application.Interfaces;
+using ScanAndGo.Domain.Constants;
 using ScanAndGo.Domain.Entities;
 using ScanAndGo.Infrastructure.Data;
 
-namespace ScanAndGo.Infrastructure.Repositories
+namespace ScanAndGo.Infrastructure.Repositories;
+
+public sealed class UserRepository : IUserRepository
 {
-    public class UserRepository : IUserRepository
+    private readonly DbConnectionFactory _connectionFactory;
+
+    public UserRepository(DbConnectionFactory connectionFactory)
     {
-        private readonly DbConnectionFactory _connectionFactory;
+        _connectionFactory = connectionFactory;
+    }
 
-        public UserRepository(DbConnectionFactory connectionFactory)
+    public async Task<User?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT Id, Email, PasswordHash, Role, CreatedAt
+            FROM Users
+            WHERE Id = @Id;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<User>(
+            new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT Id, Email, PasswordHash, Role, CreatedAt
+            FROM Users
+            WHERE LOWER(Email) = LOWER(@Email)
+            LIMIT 1;
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<User>(
+            new CommandDefinition(sql, new { Email = normalizedEmail }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<bool> ExistsByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT EXISTS(
+                SELECT 1
+                FROM Users
+                WHERE LOWER(Email) = LOWER(@Email)
+            );
+            """;
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteScalarAsync<bool>(
+            new CommandDefinition(sql, new { Email = normalizedEmail }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<Guid?> TryCreateAsync(User user, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            INSERT INTO Users (Email, PasswordHash, Role)
+            VALUES (@Email, @PasswordHash, @Role)
+            RETURNING Id;
+            """;
+
+        var role = string.IsNullOrWhiteSpace(user.Role) ? Roles.Shopper : user.Role;
+        var email = user.Email.Trim().ToLowerInvariant();
+
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        try
         {
-            _connectionFactory = connectionFactory;
+            return await connection.ExecuteScalarAsync<Guid>(
+                new CommandDefinition(
+                    sql,
+                    new { Email = email, user.PasswordHash, Role = role },
+                    cancellationToken: cancellationToken));
         }
-
-        public async Task<User?> GetByIdAsync(Guid id)
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            using IDbConnection db = _connectionFactory.CreateConnection();
-            return await db.QuerySingleOrDefaultAsync<User>(
-                "SELECT * FROM Users WHERE Id = @Id", new { Id = id });
-        }
-
-        public async Task<User?> GetByEmailAsync(string email)
-        {
-            using IDbConnection db = _connectionFactory.CreateConnection();
-            return await db.QuerySingleOrDefaultAsync<User>(
-                "SELECT * FROM Users WHERE Email = @Email", new { Email = email });
-        }
-
-        public async Task<int> CreateAsync(User user)
-        {
-            if (string.IsNullOrWhiteSpace(user.Role))
-            {
-                user.Role = "Shopper";
-            }
-            using IDbConnection db = _connectionFactory.CreateConnection();
-            string sql = @"
-                INSERT INTO Users (Email, PasswordHash, Role) 
-                VALUES (@Email, @PasswordHash, @Role)";
-            return await db.ExecuteAsync(sql, user);
+            return null;
         }
     }
 }

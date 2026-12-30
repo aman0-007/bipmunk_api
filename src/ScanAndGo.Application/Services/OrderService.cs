@@ -1,104 +1,167 @@
+using Microsoft.Extensions.Logging;
 using ScanAndGo.Application.DTOs;
+using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Application.Interfaces.Services;
-using ScanAndGo.Domain.Entities;
+using ScanAndGo.Domain.Constants;
 
-namespace ScanAndGo.Application.Services
+namespace ScanAndGo.Application.Services;
+
+public sealed class OrderService : IOrderService
 {
-    public class OrderService : IOrderService
+    private const int DefaultPageSize = 20;
+    private const int MaxPageSize = 100;
+    private const int MaxIdempotencyKeyLength = 100;
+    private const int MaxQuantityPerProduct = 10000;
+
+    private readonly IOrderRepository _orderRepository;
+    private readonly ILogger<OrderService> _logger;
+
+    public OrderService(IOrderRepository orderRepository, ILogger<OrderService> logger)
     {
-        private readonly IOrderRepository _orderRepository;
-        private readonly IProductRepository _productRepository;
+        _orderRepository = orderRepository;
+        _logger = logger;
+    }
 
-        public OrderService(IOrderRepository orderRepository, IProductRepository productRepository)
+    public async Task<CheckoutResult> CheckoutAsync(
+        Guid userId,
+        CreateOrderRequest? request,
+        string? idempotencyKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
         {
-            _orderRepository = orderRepository;
-            _productRepository = productRepository;
+            throw new UnauthorizedException("A valid authenticated user is required.");
         }
 
-        public async Task<OrderResponseDto> CheckoutAsync(Guid userId, CreateOrderRequest request)
+        if (request is null || request.Items is null || request.Items.Count == 0)
         {
-            if (request.Items == null || !request.Items.Any())
-                throw new ArgumentException("Order must contain at least one item.");
+            throw new ValidationException("Order must contain at least one item.");
+        }
 
-            decimal totalAmount = 0;
-            var orderItems = new List<OrderItem>();
+        if (request.Items.Count > CreateOrderRequest.MaxItemsPerOrder)
+        {
+            throw new ValidationException(
+                $"Order cannot contain more than {CreateOrderRequest.MaxItemsPerOrder} line items.");
+        }
 
-            // 1. Validate products, check stock, and calculate total
-            foreach (var itemRequest in request.Items)
+        string? normalizedIdempotencyKey = null;
+        if (!string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            normalizedIdempotencyKey = idempotencyKey.Trim();
+            if (normalizedIdempotencyKey.Length > MaxIdempotencyKeyLength)
             {
-                var product = await _productRepository.GetByIdAsync(itemRequest.ProductId);
-                
-                if (product == null)
-                    throw new Exception($"Product with ID {itemRequest.ProductId} not found.");
+                throw new ValidationException(
+                    $"Idempotency-Key must not exceed {MaxIdempotencyKeyLength} characters.");
+            }
+        }
 
-                if (product.StockQuantity < itemRequest.Quantity)
-                    throw new Exception($"Insufficient stock for {product.Name}. Available: {product.StockQuantity}");
-
-                totalAmount += product.Price * itemRequest.Quantity;
-
-                orderItems.Add(new OrderItem
-                {
-                    ProductId = product.Id,
-                    Quantity = itemRequest.Quantity,
-                    UnitPrice = product.Price
-                });
+        // Aggregate duplicate ProductIds and guard against non-positive quantities or overflow.
+        var aggregatedQuantities = new Dictionary<Guid, int>();
+        foreach (var item in request.Items)
+        {
+            if (item is null)
+            {
+                throw new ValidationException("Order items must not contain null entries.");
             }
 
-            // 2. Create the Order entity
-            var order = new Order
+            if (item.ProductId == Guid.Empty)
             {
-                UserId = userId,
-                TotalAmount = totalAmount,
-                Status = "Completed", // For Scan & Go, payment is usually assumed successful at this stage
-                CreatedAt = DateTime.UtcNow
-            };
+                throw new ValidationException("Each order item must specify a valid ProductId.");
+            }
 
-            // 3. Save to database using the transaction in our repository
-            await _orderRepository.CreateOrderAsync(order, orderItems);
-
-            // 4. Update product stock quantities
-            foreach (var item in orderItems)
+            if (item.Quantity <= 0)
             {
-                var product = await _productRepository.GetByIdAsync(item.ProductId);
-                if (product != null)
+                throw new ValidationException("Item quantity must be greater than zero.");
+            }
+
+            if (item.Quantity > MaxQuantityPerProduct)
+            {
+                throw new ValidationException(
+                    $"Item quantity must not exceed {MaxQuantityPerProduct}.");
+            }
+
+            if (aggregatedQuantities.TryGetValue(item.ProductId, out var existingQuantity))
+            {
+                int combined;
+                try
                 {
-                    int newStock = product.StockQuantity - item.Quantity;
-                    await _productRepository.UpdateStockAsync(product.Id, newStock);
+                    combined = checked(existingQuantity + item.Quantity);
                 }
-            }
-
-            // 5. Return the safe DTO to the API
-            return new OrderResponseDto
-            {
-                Id = order.Id,
-                UserId = order.UserId,
-                TotalAmount = order.TotalAmount,
-                Status = order.Status,
-                CreatedAt = order.CreatedAt
-            };
-        }
-
-        public async Task<IEnumerable<OrderResponseDto>> GetUserOrdersAsync(Guid userId)
-        {
-            var orders = await _orderRepository.GetByUserIdAsync(userId);
-            
-            return orders.Select(o => new OrderResponseDto
-            {
-                Id = o.Id,
-                UserId = o.UserId,
-                TotalAmount = o.TotalAmount,
-                Status = o.Status,
-                CreatedAt = o.CreatedAt,
-                // Map the nested items
-                Items = o.Items.Select(i => new OrderItemResponseDto
+                catch (OverflowException)
                 {
-                    ProductId = i.ProductId,
-                    ProductName = i.ProductName,
-                    Quantity = i.Quantity,
-                    UnitPrice = i.UnitPrice
-                }).ToList()
-            });
+                    throw new ValidationException("Combined quantity for a product exceeds allowed limits.");
+                }
+
+                if (combined > MaxQuantityPerProduct)
+                {
+                    throw new ValidationException(
+                        $"Combined quantity for a product must not exceed {MaxQuantityPerProduct}.");
+                }
+
+                aggregatedQuantities[item.ProductId] = combined;
+            }
+            else
+            {
+                aggregatedQuantities[item.ProductId] = item.Quantity;
+            }
         }
+
+        var lineItems = aggregatedQuantities
+            .OrderBy(kvp => kvp.Key)
+            .Select(kvp => new OrderLineItem(kvp.Key, kvp.Value))
+            .ToList();
+
+        // Keep status Pending until a real payment verification step marks it Completed.
+        var result = await _orderRepository.ExecuteCheckoutAsync(
+            userId,
+            lineItems,
+            OrderStatuses.Pending,
+            normalizedIdempotencyKey,
+            DateTimeOffset.UtcNow,
+            cancellationToken);
+
+        _logger.LogInformation(
+            "Checkout processed for UserId {UserId}: OrderId {OrderId}, Created {Created}, Items {ItemCount}.",
+            userId, result.Order.Id, result.Created, result.Order.Items.Count);
+
+        return result;
+    }
+
+    public async Task<OrderResponseDto> GetOrderByIdAsync(
+        Guid orderId,
+        Guid userId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default)
+    {
+        if (orderId == Guid.Empty)
+        {
+            throw new ValidationException("A valid order ID is required.");
+        }
+
+        var order = await _orderRepository.GetByIdAsync(orderId, userId, isAdmin, cancellationToken);
+        if (order is null)
+        {
+            throw new NotFoundException("Order was not found.");
+        }
+
+        return order;
+    }
+
+    public async Task<PagedResult<OrderResponseDto>> GetUserOrdersAsync(
+        Guid userId,
+        int page = 1,
+        int pageSize = DefaultPageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
+        var safePage = Math.Max(1, page);
+        var safePageSize = pageSize <= 0 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+
+        return await _orderRepository.GetByUserIdPagedAsync(userId, safePage, safePageSize, cancellationToken);
     }
 }

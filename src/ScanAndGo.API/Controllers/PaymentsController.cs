@@ -1,0 +1,92 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using ScanAndGo.Application.DTOs;
+using ScanAndGo.Application.Exceptions;
+using ScanAndGo.Application.Interfaces.Services;
+using ScanAndGo.Domain.Constants;
+using System.Security.Claims;
+
+namespace ScanAndGo.API.Controllers;
+
+[ApiController]
+[Route("api")]
+public sealed class PaymentsController : ControllerBase
+{
+    private const int MaxWebhookBodyBytes = 64 * 1024;
+    private readonly IPaymentService _paymentService;
+
+    public PaymentsController(IPaymentService paymentService)
+    {
+        _paymentService = paymentService;
+    }
+
+    [HttpPost("orders/{orderId:guid}/payment-intent")]
+    [Authorize]
+    [EnableRateLimiting("checkout")]
+    [ProducesResponseType<PaymentIntentDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PaymentIntentDto>> CreatePaymentIntent(
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetUserIdFromToken();
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var intent = await _paymentService.CreateOrGetPaymentIntentAsync(orderId, userId, isAdmin, cancellationToken);
+        return Ok(intent);
+    }
+
+    [HttpPost("payments/webhook")]
+    [AllowAnonymous]
+    [ProducesResponseType<PaymentWebhookResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PaymentWebhookResult>> HandleWebhook(
+        [FromHeader(Name = "X-Payment-Timestamp")] string? timestampHeader,
+        [FromHeader(Name = "X-Payment-Signature")] string? signatureHeader,
+        CancellationToken cancellationToken)
+    {
+        if (Request.ContentLength is > MaxWebhookBodyBytes)
+        {
+            throw new ValidationException("Payment webhook payload exceeds maximum allowed size.");
+        }
+
+        using var memoryStream = new MemoryStream();
+        var buffer = new byte[4096];
+        int bytesRead;
+        while ((bytesRead = await Request.Body.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            if (memoryStream.Length + bytesRead > MaxWebhookBodyBytes)
+            {
+                throw new ValidationException("Payment webhook payload exceeds maximum allowed size.");
+            }
+
+            memoryStream.Write(buffer, 0, bytesRead);
+        }
+
+        var result = await _paymentService.ProcessWebhookAsync(
+            memoryStream.ToArray(),
+            timestampHeader,
+            signatureHeader,
+            cancellationToken);
+
+        return Ok(result);
+    }
+
+    private Guid GetUserIdFromToken()
+    {
+        var userIdValue = User.FindFirstValue("sub")
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (!Guid.TryParse(userIdValue, out var userId) || userId == Guid.Empty)
+        {
+            throw new UnauthorizedException("Authenticated user identifier claim is missing or invalid.");
+        }
+
+        return userId;
+    }
+}

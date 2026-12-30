@@ -1,61 +1,77 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ScanAndGo.Application.DTOs;
-using ScanAndGo.Application.Interfaces;
-using System.Linq; // Required for mapping the list
+using ScanAndGo.Application.Interfaces.Services;
+using ScanAndGo.Domain.Constants;
 
-namespace ScanAndGo.API.Controllers
+namespace ScanAndGo.API.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+public sealed class ProductsController : ControllerBase
 {
-    [ApiController]
-    [Route("api/[controller]")]
-    public class ProductsController : ControllerBase
+    private readonly IProductService _productService;
+
+    public ProductsController(IProductService productService)
     {
-        private readonly IProductRepository _productRepository;
+        _productService = productService;
+    }
 
-        public ProductsController(IProductRepository productRepository)
-        {
-            _productRepository = productRepository;
-        }
+    [HttpGet]
+    [ProducesResponseType<PagedResult<ProductDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<PagedResult<ProductDto>>> GetProducts(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var products = await _productService.GetProductsAsync(page, pageSize, cancellationToken);
+        return Ok(products);
+    }
 
-        // GET /api/Products
-        // Lists all products available in the database
-        [HttpGet]
-        public async Task<IActionResult> GetAllProducts()
-        {
-            var products = await _productRepository.GetAllAsync();
+    [HttpGet("{barcode}")]
+    [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProductDto>> GetProductByBarcode(
+        string barcode,
+        CancellationToken cancellationToken)
+    {
+        var product = await _productService.GetByBarcodeAsync(barcode, cancellationToken);
+        return Ok(product);
+    }
 
-            // Map Domain Entities to DTOs to protect internal database fields
-            var productDtos = products.Select(p => new ProductDto
-            {
-                Id = p.Id,
-                Barcode = p.Barcode,
-                Name = p.Name,
-                Price = p.Price,
-                StockQuantity = p.StockQuantity
-            });
+    [HttpPost]
+    [Authorize(Roles = Roles.Admin)]
+    [ProducesResponseType<ProductDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ProductDto>> CreateProduct(
+        [FromBody] CreateProductRequest request,
+        CancellationToken cancellationToken)
+    {
+        var created = await _productService.CreateProductAsync(request, cancellationToken);
+        return CreatedAtAction(nameof(GetProductByBarcode), new { barcode = created.Barcode }, created);
+    }
 
-            return Ok(productDtos);
-        }
-
-        // GET /api/Products/{barcode}
-        // Looks up a single product by its barcode
-        [HttpGet("{barcode}")]
-        public async Task<IActionResult> GetProductByBarcode(string barcode)
-        {
-            var product = await _productRepository.GetByBarcodeAsync(barcode);
-            
-            if (product == null)
-                return NotFound(new { message = $"Product with barcode '{barcode}' not found." });
-
-            var productDto = new ProductDto
-            {
-                Id = product.Id,
-                Barcode = product.Barcode,
-                Name = product.Name,
-                Price = product.Price,
-                StockQuantity = product.StockQuantity
-            };
-
-            return Ok(productDto);
-        }
+    [HttpPatch("{id:guid}/stock")]
+    [Authorize(Roles = Roles.Admin)]
+    [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ProductDto>> AdjustStock(
+        Guid id,
+        [FromBody] UpdateStockRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await _productService.AdjustStockAsync(id, request, cancellationToken);
+        return Ok(updated);
     }
 }
