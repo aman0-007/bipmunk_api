@@ -32,3 +32,26 @@ dotnet test ScanAndGo.slnx -c Release
 ```
 
 Set `TEST_POSTGRES_CONNECTION` (done automatically in `.github/workflows/ci.yml` with `postgres:17-alpine`) to run `PostgresIntegrationTests` against a live database.
+
+## API Documentation (Swagger UI / GitHub Pages)
+
+Static OpenAPI `3.0.4` documentation is checked into [`docs/`](docs/) and served via GitHub Pages at <https://aman0-007.github.io/swiftscan_api/> (Swagger remains disabled in production containers).
+
+To regenerate `docs/openapi.json` after changing endpoints or DTOs:
+
+```bash
+dotnet build src/ScanAndGo.API/ScanAndGo.API.csproj -c Release -warnaserror
+ASPNETCORE_ENVIRONMENT=Development \
+ASPNETCORE_URLS=http://127.0.0.1:5099 \
+HttpsRedirection__Enabled=false \
+OrderExpiry__Enabled=false \
+ConnectionStrings__DefaultConnection="Host=127.0.0.1;Database=docs_export_only;Username=none;Password=none" \
+Jwt__Key="docs_export_dummy_key_not_a_real_secret_0123456789" \
+Jwt__Issuer="ScanAndGoApi" \
+Jwt__Audience="ScanAndGoApp" \
+dotnet src/ScanAndGo.API/bin/Release/net10.0/ScanAndGo.API.dll &
+PID=$!
+sleep 2 && curl -sf http://127.0.0.1:5099/swagger/v1/swagger.json -o docs/openapi.json
+kill $PID
+```
+
