@@ -177,7 +177,7 @@ services:
   frontend:
     profiles: ["frontend"]
     build:
-      context: ${FRONTEND_BUILD_CONTEXT:-../swiftscan/website}
+      context: ${FRONTEND_BUILD_CONTEXT:-../bipmunk/website}
       dockerfile: ${FRONTEND_DOCKERFILE:-Dockerfile}
     restart: unless-stopped
     depends_on:

@@ -245,7 +245,7 @@ builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
     {
-        Title = "ScanAndGo API",
+        Title = "bipmunk API",
         Version = "v1",
         Description = "Scan & Go retail checkout API with JWT + refresh token rotation, account lockout, " +
                       "password reset, Redis-backed rate limiting, dummy Stripe/Razorpay payment workflow, " +
@@ -300,8 +300,8 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI(options =>
     {
-        options.SwaggerEndpoint("/swagger/v1/swagger.json", "ScanAndGo API v1");
-        options.DocumentTitle = "ScanAndGo API v1 Docs";
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "bipmunk API v1");
+        options.DocumentTitle = "bipmunk API v1 Docs";
     });
 }
 else

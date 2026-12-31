@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Automated compressed PostgreSQL backup script for ScanAndGo Docker Compose deployments.
 # Example cron entry (daily at 02:30 UTC, keep 14 days):
-#   30 2 * * * /path/to/swiftscan_api/scripts/backup-postgres.sh /var/backups/scanandgo 14
+#   30 2 * * * /path/to/bipmunk_api/scripts/backup-postgres.sh /var/backups/scanandgo 14
 
 BACKUP_DIR="${1:-./backups}"
 RETENTION_DAYS="${2:-14}"

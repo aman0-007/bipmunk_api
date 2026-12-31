@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.4",
   "info": {
-    "title": "ScanAndGo API",
+    "title": "bipmunk API",
     "description": "Scan & Go retail checkout API with JWT + refresh token rotation, account lockout, password reset, Redis-backed rate limiting, dummy Stripe/Razorpay payment workflow, abandoned-order expiry, single-use exit QR verification, admin operations, and audit logging.",
     "version": "v1"
   },

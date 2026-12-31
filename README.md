@@ -1,4 +1,10 @@
-# ScanAndGo API
+<p align="center">
+  <img src="docs/social-preview.png" alt="bipmunk api. The store behind the app. Bip the chipmunk holds a board with four requests and their answers." width="100%">
+</p>
+
+# bipmunk API
+
+The API behind [bipmunk](https://github.com/aman0-007/bipmunk). [Read the API reference](https://aman0-007.github.io/bipmunk_api/).
 
 Clean Architecture backend API (.NET 10, Dapper, PostgreSQL, Redis) for the Scan & Go retail checkout system.
 
@@ -27,7 +33,7 @@ Optional profiles:
 - `--profile redis` — Redis 7 for distributed cache, session revocation & atomic rate limiting (set `REDIS_CONNECTION_STRING=redis:6379`).
 - `--profile tls` — Caddy 2 automatic HTTPS/Let's Encrypt terminator (set `DOMAIN`, update `ALLOWED_HOSTS` to include `${DOMAIN}`, and set `FRONTEND_ORIGIN`).
 - `--profile proxy` — Unprivileged Nginx reverse proxy (`172.28.0.10`, explicitly trusted via `TRUSTED_PROXY_IP_NGINX`).
-- `--profile frontend` — Attaches sibling [`aman0-007/swiftscan`](https://github.com/aman0-007/swiftscan) repo (`FRONTEND_BUILD_CONTEXT=../swiftscan/website`).
+- `--profile frontend` — Attaches sibling [`aman0-007/bipmunk`](https://github.com/aman0-007/bipmunk) repo (`FRONTEND_BUILD_CONTEXT=../bipmunk/website`).
 
 ## Local Development & CI Tests
 
@@ -40,7 +46,7 @@ Set `TEST_POSTGRES_CONNECTION` (done automatically in `.github/workflows/ci.yml`
 
 ## API Documentation (Swagger UI / GitHub Pages)
 
-Static OpenAPI `3.0.4` documentation is checked into [`docs/`](docs/) and served via GitHub Pages at <https://aman0-007.github.io/swiftscan_api/> (Swagger remains disabled in production containers).
+Static OpenAPI `3.0.4` documentation is checked into [`docs/`](docs/) and served via GitHub Pages at <https://aman0-007.github.io/bipmunk_api/> (Swagger remains disabled in production containers).
 
 To regenerate `docs/openapi.json` after changing endpoints or DTOs:
 
@@ -68,4 +74,5 @@ dotnet build src/ScanAndGo.API/ScanAndGo.API.csproj -c Release -warnaserror
 
 ## Licence
 
-[MIT](LICENSE). Free to use, also in products that you sell.
+[MIT](LICENSE). Free to use, also in products that you sell. The name bipmunk, the logo and the chipmunk are
+[not part of it](https://github.com/aman0-007/bipmunk/blob/main/NOTICE.md).
