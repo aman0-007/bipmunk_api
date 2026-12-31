@@ -80,9 +80,9 @@ You need [Docker](https://docs.docker.com/get-started/get-docker/).
 ```sh
 git clone https://github.com/aman0-007/bipmunk_api.git
 cd bipmunk_api
-./scripts/new-env.sh                             # writes .env with new secrets
-docker compose up -d --build                     # the database, its tables and the API
-docker compose --profile seed run --rm seeder    # fills the store
+./scripts/new-env.sh                                     # writes .env with new secrets
+docker compose up -d --build                             # the database, its tables and the API
+docker compose --profile seed run --rm --build seeder    # fills the store
 ```
 
 It runs on `http://localhost:5110`. Open <http://localhost:5110/health/ready>: it says `Healthy`.

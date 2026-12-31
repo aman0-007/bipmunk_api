@@ -76,13 +76,16 @@ done
 echo
 [ -n "${ready:-}" ] || stop "The API did not start. Look at: docker compose logs api"
 
-docker compose --profile seed run --rm seeder 2>&1 | grep -oE "Added [0-9]+ products" ||
-  stop "Filling the store failed. Look at: docker compose --profile seed run --rm seeder"
+# "up" does not build the seeder, and an old one would only know the old products.
+docker compose --profile seed run --rm --build seeder 2>&1 | grep -oE "Added [0-9]+ products" ||
+  stop "Filling the store failed. Look at: docker compose --profile seed run --rm --build seeder"
 
 echo
 echo "The API runs on this server. The accounts for the store are in .env: grep SEED_ .env"
 if [ "$(setting COMPOSE_PROFILES)" = tls ]; then
   echo "Now open https://$domain/health"
+elif curl -fs -o /dev/null --max-time 10 "https://$domain/health"; then
+  echo "It answers at https://$domain/health, so everything is done."
 else
   echo
   echo "Ports 80 and 443 belong to something else here, so one step is left: send $domain to the API."
