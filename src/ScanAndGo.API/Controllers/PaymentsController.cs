@@ -22,6 +22,9 @@ public sealed class PaymentsController : ControllerBase
         _paymentService = paymentService;
     }
 
+    /// <summary>
+    /// Starts the payment of an order, or returns the one that was already started.
+    /// </summary>
     [HttpPost("orders/{orderId:guid}/payment-intent")]
     [Authorize]
     [EnableRateLimiting("checkout")]
@@ -41,6 +44,9 @@ public sealed class PaymentsController : ControllerBase
         return Ok(intent);
     }
 
+    /// <summary>
+    /// Where the payment provider reports a payment. It must be signed, and each report counts once.
+    /// </summary>
     [HttpPost("payments/webhook")]
     [AllowAnonymous]
     [EnableRateLimiting("webhook")]

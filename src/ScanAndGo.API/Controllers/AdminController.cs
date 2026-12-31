@@ -23,6 +23,9 @@ public sealed class AdminController : ControllerBase
         _paymentService = paymentService;
     }
 
+    /// <summary>
+    /// Lists the orders of everyone, newest first. Can be filtered by status, user and store.
+    /// </summary>
     [HttpGet("orders")]
     [ProducesResponseType<PagedResult<OrderResponseDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -40,6 +43,9 @@ public sealed class AdminController : ControllerBase
         return Ok(orders);
     }
 
+    /// <summary>
+    /// Cancels an order that is not paid yet and puts its products back in stock.
+    /// </summary>
     [HttpPost("orders/{id:guid}/cancel")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -54,6 +60,9 @@ public sealed class AdminController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Refunds a paid order. The products go back in stock unless restock is false.
+    /// </summary>
     [HttpPost("orders/{id:guid}/refund")]
     [ProducesResponseType<RefundOrderResult>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -89,6 +98,9 @@ public sealed class AdminController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Lists who did what, newest first. Can be filtered by action.
+    /// </summary>
     [HttpGet("audit-logs")]
     [ProducesResponseType<PagedResult<AuditLogDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

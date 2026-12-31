@@ -24,6 +24,10 @@ public sealed class OrdersController : ControllerBase
         _exitPassService = exitPassService;
     }
 
+    /// <summary>
+    /// Places an order and takes its products from stock. Send the same Idempotency-Key when trying again, and
+    /// the first order comes back. Only for shoppers.
+    /// </summary>
     [HttpPost]
     [Authorize(Roles = Roles.Shopper)]
     [EnableRateLimiting("checkout")]
@@ -48,6 +52,9 @@ public sealed class OrdersController : ControllerBase
             : Ok(result.Order);
     }
 
+    /// <summary>
+    /// Lists your own orders, newest first.
+    /// </summary>
     [HttpGet]
     [ProducesResponseType<PagedResult<OrderResponseDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -61,6 +68,9 @@ public sealed class OrdersController : ControllerBase
         return Ok(orders);
     }
 
+    /// <summary>
+    /// Reads one of your orders. Admins can read any order.
+    /// </summary>
     [HttpGet("{id:guid}")]
     [ProducesResponseType<OrderResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -76,6 +86,9 @@ public sealed class OrdersController : ControllerBase
         return Ok(order);
     }
 
+    /// <summary>
+    /// Makes the exit pass of a paid order, with a token for a QR code and a ticket to send by sound.
+    /// </summary>
     [HttpPost("{id:guid}/exit-pass")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<ExitPassDto>(StatusCodes.Status200OK)]
@@ -93,6 +106,9 @@ public sealed class OrdersController : ControllerBase
         return Ok(pass);
     }
 
+    /// <summary>
+    /// Checks a scanned exit pass and uses it up. Only for staff and admins.
+    /// </summary>
     [HttpPost("verify-exit")]
     [Authorize(Roles = Roles.Admin + "," + Roles.Staff)]
     [ProducesResponseType<ExitVerificationResult>(StatusCodes.Status200OK)]
@@ -110,6 +126,9 @@ public sealed class OrdersController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// The keys a door phone needs to recognise passes sent by sound. Only for staff and admins.
+    /// </summary>
     [HttpGet("sound-door-keys")]
     [Authorize(Roles = Roles.Admin + "," + Roles.Staff)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -118,6 +137,9 @@ public sealed class OrdersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public ActionResult<IReadOnlyList<SoundDoorKeyDto>> GetSoundDoorKeys() => Ok(_exitPassService.GetSoundDoorKeys());
 
+    /// <summary>
+    /// Checks an exit pass that was heard and uses it up. Only for staff and admins.
+    /// </summary>
     [HttpPost("verify-exit/sound")]
     [Authorize(Roles = Roles.Admin + "," + Roles.Staff)]
     [ProducesResponseType<ExitVerificationResult>(StatusCodes.Status200OK)]

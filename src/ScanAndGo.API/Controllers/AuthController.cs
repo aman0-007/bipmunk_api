@@ -21,6 +21,10 @@ public sealed class AuthController : ControllerBase
         _authService = authService;
     }
 
+    /// <summary>
+    /// Creates a shopper account. The answer is the same when the email is already used, so nobody can find out
+    /// who has an account.
+    /// </summary>
     [HttpPost("register")]
     [AllowAnonymous]
     [ProducesResponseType<RegisterResponseDto>(StatusCodes.Status202Accepted)]
@@ -34,6 +38,10 @@ public sealed class AuthController : ControllerBase
         return Accepted(result);
     }
 
+    /// <summary>
+    /// Signs in and returns an access token and a refresh token. Five wrong passwords lock the account for 15
+    /// minutes.
+    /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
     [ProducesResponseType<AuthResponseDto>(StatusCodes.Status200OK)]
@@ -48,6 +56,9 @@ public sealed class AuthController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Swaps a refresh token for new tokens. Each one works once. Using it again signs the person out.
+    /// </summary>
     [HttpPost("refresh")]
     [AllowAnonymous]
     [EnableRateLimiting("session")]
@@ -63,6 +74,9 @@ public sealed class AuthController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Signs out this device by ending its refresh token.
+    /// </summary>
     [HttpPost("logout")]
     [AllowAnonymous]
     [EnableRateLimiting("session")]
@@ -77,6 +91,9 @@ public sealed class AuthController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Signs out every device.
+    /// </summary>
     [HttpPost("logout-all")]
     [Authorize]
     [EnableRateLimiting("account")]
@@ -89,6 +106,10 @@ public sealed class AuthController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Emails a link and a code for a new password, good for 30 minutes. The answer is the same when no account
+    /// has that email.
+    /// </summary>
     [HttpPost("forgot-password")]
     [AllowAnonymous]
     [EnableRateLimiting("password-reset")]
@@ -103,6 +124,9 @@ public sealed class AuthController : ControllerBase
         return Accepted(result);
     }
 
+    /// <summary>
+    /// Sets a new password with the code from the email and signs out every device.
+    /// </summary>
     [HttpPost("reset-password")]
     [AllowAnonymous]
     [EnableRateLimiting("password-reset")]
@@ -118,6 +142,9 @@ public sealed class AuthController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Changes the password of the person who is signed in and signs out every device.
+    /// </summary>
     [HttpPost("change-password")]
     [Authorize]
     [EnableRateLimiting("account")]

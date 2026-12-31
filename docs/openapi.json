@@ -2,7 +2,7 @@
   "openapi": "3.0.4",
   "info": {
     "title": "bipmunk API",
-    "description": "Scan & Go retail checkout API with JWT + refresh token rotation, account lockout, password reset, Redis-backed rate limiting, dummy Stripe/Razorpay payment workflow, abandoned-order expiry, single-use exit QR verification, admin operations, and audit logging.",
+    "description": "The API behind bipmunk: products, orders, payments, exit passes and the store admin. Sign in with POST /api/v1/Auth/login and send the access token as a bearer token.",
     "version": "v1"
   },
   "paths": {
@@ -11,6 +11,7 @@
         "tags": [
           "Admin"
         ],
+        "summary": "Lists the orders of everyone, newest first. Can be filtered by status, user and store.",
         "parameters": [
           {
             "name": "page",
@@ -143,6 +144,7 @@
         "tags": [
           "Admin"
         ],
+        "summary": "Cancels an order that is not paid yet and puts its products back in stock.",
         "parameters": [
           {
             "name": "id",
@@ -266,6 +268,7 @@
         "tags": [
           "Admin"
         ],
+        "summary": "Refunds a paid order. The products go back in stock unless restock is false.",
         "parameters": [
           {
             "name": "id",
@@ -557,6 +560,7 @@
         "tags": [
           "Admin"
         ],
+        "summary": "Lists who did what, newest first. Can be filtered by action.",
         "parameters": [
           {
             "name": "page",
@@ -673,6 +677,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Creates a shopper account. The answer is the same when the email is already used, so nobody can find out\nwho has an account.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -762,6 +767,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Signs in and returns an access token and a refresh token. Five wrong passwords lock the account for 15\nminutes.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -871,6 +877,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Swaps a refresh token for new tokens. Each one works once. Using it again signs the person out.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -980,6 +987,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Signs out this device by ending its refresh token.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1052,6 +1060,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Signs out every device.",
         "responses": {
           "204": {
             "description": "No Content"
@@ -1104,6 +1113,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Emails a link and a code for a new password, good for 30 minutes. The answer is the same when no account\nhas that email.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1193,6 +1203,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Sets a new password with the code from the email and signs out every device.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1285,6 +1296,7 @@
         "tags": [
           "Auth"
         ],
+        "summary": "Changes the password of the person who is signed in and signs out every device.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1416,6 +1428,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "Places an order and takes its products from stock. Send the same Idempotency-Key when trying again, and\nthe first order comes back. Only for shoppers.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -1611,6 +1624,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "Lists your own orders, newest first.",
         "parameters": [
           {
             "name": "page",
@@ -1680,6 +1694,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "Reads one of your orders. Admins can read any order.",
         "parameters": [
           {
             "name": "id",
@@ -1780,6 +1795,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "Makes the exit pass of a paid order, with a token for a QR code and a ticket to send by sound.",
         "parameters": [
           {
             "name": "id",
@@ -1900,6 +1916,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "Checks a scanned exit pass and uses it up. Only for staff and admins.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2048,6 +2065,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "The keys a door phone needs to recognise passes sent by sound. Only for staff and admins.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2126,6 +2144,7 @@
         "tags": [
           "Orders"
         ],
+        "summary": "Checks an exit pass that was heard and uses it up. Only for staff and admins.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2274,6 +2293,7 @@
         "tags": [
           "Payments"
         ],
+        "summary": "Starts the payment of an order, or returns the one that was already started.",
         "parameters": [
           {
             "name": "orderId",
@@ -2414,6 +2434,7 @@
         "tags": [
           "Payments"
         ],
+        "summary": "Where the payment provider reports a payment. It must be signed, and each report counts once.",
         "parameters": [
           {
             "name": "X-Payment-Timestamp",
@@ -2790,6 +2811,7 @@
         "tags": [
           "Products"
         ],
+        "summary": "Lists products. Can be searched, and filtered by category and store.",
         "parameters": [
           {
             "name": "page",
@@ -2907,6 +2929,7 @@
         "tags": [
           "Products"
         ],
+        "summary": "Adds a product. Only for admins.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3143,6 +3166,7 @@
         "tags": [
           "Products"
         ],
+        "summary": "Changes a product, or puts a removed one back on sale. Only for admins.",
         "parameters": [
           {
             "name": "id",
@@ -3280,6 +3304,7 @@
         "tags": [
           "Products"
         ],
+        "summary": "Takes a product off sale. Old orders keep it. Only for admins.",
         "parameters": [
           {
             "name": "id",
@@ -3383,6 +3408,7 @@
         "tags": [
           "Products"
         ],
+        "summary": "Adds to the stock, or takes from it with a negative number. Only for admins.",
         "parameters": [
           {
             "name": "id",

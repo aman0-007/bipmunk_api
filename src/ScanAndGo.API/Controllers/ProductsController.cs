@@ -21,6 +21,9 @@ public sealed class ProductsController : ControllerBase
         _productService = productService;
     }
 
+    /// <summary>
+    /// Lists products. Can be searched, and filtered by category and store.
+    /// </summary>
     [HttpGet]
     [ProducesResponseType<PagedResult<ProductDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -57,6 +60,9 @@ public sealed class ProductsController : ControllerBase
         return Ok(product);
     }
 
+    /// <summary>
+    /// Adds a product. Only for admins.
+    /// </summary>
     [HttpPost]
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType<ProductDto>(StatusCodes.Status201Created)]
@@ -72,6 +78,9 @@ public sealed class ProductsController : ControllerBase
         return CreatedAtAction(nameof(GetProductByBarcode), new { barcode = created.Barcode, storeId = created.StoreId }, created);
     }
 
+    /// <summary>
+    /// Changes a product, or puts a removed one back on sale. Only for admins.
+    /// </summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]
@@ -88,6 +97,9 @@ public sealed class ProductsController : ControllerBase
         return Ok(updated);
     }
 
+    /// <summary>
+    /// Takes a product off sale. Old orders keep it. Only for admins.
+    /// </summary>
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -101,6 +113,9 @@ public sealed class ProductsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Adds to the stock, or takes from it with a negative number. Only for admins.
+    /// </summary>
     [HttpPatch("{id:guid}/stock")]
     [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]

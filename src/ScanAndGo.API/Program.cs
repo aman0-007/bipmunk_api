@@ -248,9 +248,8 @@ builder.Services.AddSwaggerGen(c =>
     {
         Title = "bipmunk API",
         Version = "v1",
-        Description = "Scan & Go retail checkout API with JWT + refresh token rotation, account lockout, " +
-                      "password reset, Redis-backed rate limiting, dummy Stripe/Razorpay payment workflow, " +
-                      "abandoned-order expiry, single-use exit QR verification, admin operations, and audit logging."
+        Description = "The API behind bipmunk: products, orders, payments, exit passes and the store admin. " +
+                      "Sign in with POST /api/v1/Auth/login and send the access token as a bearer token."
     });
 
     c.DocInclusionPredicate((docName, apiDesc) =>
