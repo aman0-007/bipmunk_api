@@ -2724,6 +2724,67 @@
         }
       }
     },
+    "/api/v1/product-pictures": {
+      "get": {
+        "tags": [
+          "ProductPictures"
+        ],
+        "summary": "A drawing for a product as an SVG, made from its name and category. The same words always give the same\ndrawing, so it can be used as the address of an image without signing in.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "maxLength": 255,
+              "type": "string",
+              "default": ""
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string",
+              "default": ""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "image/svg+xml": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [ ]
+      }
+    },
     "/api/v1/Products": {
       "get": {
         "tags": [
@@ -4448,6 +4509,9 @@
     },
     {
       "name": "Payments"
+    },
+    {
+      "name": "ProductPictures"
     },
     {
       "name": "Products"

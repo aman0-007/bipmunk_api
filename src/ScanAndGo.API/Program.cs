@@ -89,6 +89,7 @@ builder.Services.AddResponseCompression(options =>
     options.EnableForHttps = true;
     options.Providers.Add<BrotliCompressionProvider>();
     options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = [.. ResponseCompressionDefaults.MimeTypes, "image/svg+xml"];
 });
 
 // 6. Strict CORS (fail closed unless origins are explicitly allowed)
