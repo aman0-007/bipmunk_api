@@ -32,4 +32,27 @@ public sealed class ProductPictureTests
         Assert.DoesNotContain("NaN", svg);
         Assert.DoesNotContain("alert", svg);
     }
+
+    [Theory]
+    [InlineData("Neem Soap 100 g", "Soap")]
+    [InlineData("Neem Soap 100 g", "Soaps and shampoos")]
+    [InlineData("Neem Soap 100 g", "General")]
+    [InlineData("Neem Soap 100 g", "")]
+    [InlineData("Neem Soap 100 g", "Biscuits")]
+    public void Draw_KnowsASoapInAnyCategory(string name, string category) =>
+        Assert.Equal(ProductPicture.Draw(name, "Personal care"), ProductPicture.Draw(name, category));
+
+    [Fact]
+    public void Draw_KnowsWhatItIsFromTheNameOrTheCategory()
+    {
+        // The same colours and the same first word, so only the shape can differ.
+        Assert.Equal(ProductPicture.Draw("Lux Soap", "Personal care"), ProductPicture.Draw("Lux Rose 100 g", "Personal care"));
+        Assert.Equal(ProductPicture.Draw("Lux Soap", "Personal care"), ProductPicture.Draw("Lux", "Soap"));
+        Assert.Equal(
+            ProductPicture.Draw("Britannia Marie", "Biscuits"),
+            ProductPicture.Draw("Britannia Marie", "Biscuits and cookies"));
+        Assert.Equal(
+            ProductPicture.Draw("Amul Milk", "Dairy"),
+            ProductPicture.Draw("Amul Milk", "Groceries"));
+    }
 }

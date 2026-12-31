@@ -246,10 +246,48 @@ public sealed class ProductPicture
     /// <summary>For products without a colour of their own. The same name always gets the same one.</summary>
     private static readonly Rgb[] Spare = [Red, Orange, Green, Teal, Blue, Purple, Brown, Leaf];
 
+    /// <summary>
+    /// What a word in the name or in a category of one's own says about the kind of product. The first match wins.
+    /// </summary>
+    private static readonly (string Kind, string Words)[] Kinds =
+    [
+        ("home care",
+            "detergent|dish ?wash|cleaner|phenyl|toilet|mosquito|insect|freshener|agarbatti|incense|dhoop|batter(y|ies)|" +
+            "bulb|tissue|fabric|laundry|washing|bleach|scrub|candle|match ?box|home|house|clean"),
+        ("personal care",
+            "soap|shampoo|conditioner|tooth|mouthwash|(face|hand|body) ?wash|lotion|hair|talc|deo|perfume|razor|shav|" +
+            "sanitary|sanitizer|diaper|baby powder|moisturi|face cream|cold cream|henna|mehndi|cosmetic|beauty|bath|" +
+            "toiletr|personal|skin|hygiene|" + SoapBrands),
+        ("stationery", "stationery|note ?book|book|pens?\\b|pencil|eraser|marker|glue|scale\\b|copier"),
+        ("biscuits", "biscuit|cookie|rusk|cracker"),
+        ("noodles and breakfast", "noodle|pasta|macaroni|oats|muesli|corn ?flakes|cereal|breakfast"),
+        ("chips and namkeen", "chips|namkeen|bhujia|wafer|snack|popcorn|kurkure"),
+        ("spreads and sauces", "ketchup|sauce|jam\\b|honey|pickle|chutney|peanut butter|mayonnaise|spread"),
+        ("chocolate and sweets", "chocolate|cand(y|ies)|toffee|sweet|gum\\b|mithai"),
+        ("health drinks", "bournvita|horlicks|health drink|protein"),
+        ("tea and coffee", "tea\\b|chai\\b|coffee"),
+        ("cold drinks", "juice|cola\\b|drink|beverage"),
+        ("water and soda", "water|soda\\b"),
+        ("oil and ghee", "oil\\b|ghee"),
+        ("dairy", "dairy|milk|butter|cheese|paneer|curd|dahi|lassi|yogh?urt"),
+        ("salt and masala", "salt\\b|masala|spice|turmeric|haldi|chilli powder"),
+        ("sugar and jaggery", "sugar|jaggery"),
+        ("eggs and bread", "eggs?\\b|bread|pav\\b|bun\\b|bakery"),
+        ("atta and flour", "atta\\b|flour|besan|maida|suji|rava|poha"),
+        ("dal and pulses", "dals?\\b|pulses|lentil|rajma|chana"),
+        ("rice and grains", "rice\\b|grain|millet|wheat"),
+        ("fruit and vegetables", "fruit|vegetable"),
+    ];
+
+    private const string SoapBrands =
+        "lux\\b|lifebuoy|hamam|cinthol|medimix|mysore sandal|margo\\b|liril|rexona|chandrika|pears\\b|santoor|vivel|fiama";
+
     private readonly SvgCanvas _canvas = new();
     private readonly string _name;
     private readonly string _text;
-    private readonly string _category;
+
+    /// <summary>One of <see cref="Kinds"/>, whatever the category is called.</summary>
+    private readonly string _kind;
     private readonly Rgb _pack;
     private readonly Rgb _label;
 
@@ -257,9 +295,27 @@ public sealed class ProductPicture
     {
         _name = name.Trim();
         _text = _name.ToLowerInvariant();
-        _category = category.Trim().ToLowerInvariant();
         (_pack, _label) = ColoursOf(_text);
+
+        var written = category.Trim().ToLowerInvariant();
+        if (Kinds.Any(kind => kind.Kind == written))
+        {
+            // Nobody eats soap: the name is right when it is with the wrong things.
+            _kind = HasWord("soap|shampoo|tooth(paste|brush)|detergent|dish ?wash|(face|hand|body) ?wash")
+                && written is not "home care"
+                ? "personal care"
+                : written;
+        }
+        else
+        {
+            _kind = KindOf(written) ?? KindOf(_text) ?? "other";
+            // A category such as "Soap" also tells what "Rose 100 g" is.
+            _text = $"{_text} {written}";
+        }
     }
+
+    private static string? KindOf(string text) =>
+        Kinds.FirstOrDefault(kind => Regex.IsMatch(text, $"\\b({kind.Words})", RegexOptions.CultureInvariant)).Kind;
 
     private Rgb Shade => Mix(_pack, Dark, 0.18);
 
@@ -296,7 +352,7 @@ public sealed class ProductPicture
     private bool HasWord(string words) => Has($"\\b({words})");
 
     /// <summary>What the product comes in.</summary>
-    private Action PackOf() => _category switch
+    private Action PackOf() => _kind switch
     {
         "fruit and vegetables" or "eggs and bread" or "sugar and jaggery" => Loose,
         "rice and grains" => Bowl,
@@ -322,14 +378,15 @@ public sealed class ProductPicture
         "stationery" => HasWord("book") ? Book : HasWord("pen|scale|paper") ? Box : Bottle,
         _ => HasWord("batter") ? Battery
             : HasWord("hand ?wash") ? Pump
-            : HasWord("dishwash gel|body lotion|mouthwash|conditioner|remover|spray|foam|baby powder") ? Bottle
+            : HasWord("dishwash gel|body lotion|body wash|shower|liquid soap|mouthwash|conditioner|remover|spray|foam|baby powder") ? Bottle
             : HasWord("toothpaste|gel|lip balm|face wash|repair") ? Tube
             : HasWord("vaporub|buds|cream|jelly|polish") ? Jar
-            : HasWord("soap|beauty bar|freshener|eno|refill|card|agarbatti|dhoop|razor|henna|tissue") ? Box
+            : HasWord("soap|beauty bar|freshener|eno|refill|card|agarbatti|dhoop|razor|henna|tissue|toothbrush|bulb") ? Box
             : HasWord("vim bar|bar |dishwash bar") ? Roll
             : HasWord("oil|shampoo|liquid|talc|cleaner|harpic|lizol") ? Bottle
             : HasWord("juice|water|soda|drink") ? Drink
             : HasWord("jam|honey|pickle|chutney") ? Jar
+            : _kind == "personal care" && HasWord(SoapBrands) ? Box
             : Pouch
     };
 
@@ -348,7 +405,7 @@ public sealed class ProductPicture
     private void Inside(double x, double y)
     {
         _canvas.Push(x, y);
-        switch (_category)
+        switch (_kind)
         {
             case "biscuits":
                 Biscuit(Has("bourbon|choco|dark|oreo|hide") ? Mix(Brown, Dark, 0.2) : Tan);
@@ -581,7 +638,7 @@ public sealed class ProductPicture
 
     private void Drink()
     {
-        var isClear = _category == "water and soda" && _pack == Sky;
+        var isClear = _kind == "water and soda" && _pack == Sky;
         var drink = Has("coca|thums|pepsi") ? Rgb.Hex(0x3A211A)
             : isClear ? Mix(Sky, White, 0.55)
             : Mix(_pack, White, 0.25);
