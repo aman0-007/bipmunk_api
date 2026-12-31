@@ -132,19 +132,41 @@ public sealed class UserRepository : IUserRepository
             sql, new { Id = userId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<int> IncrementTokenVersionAsync(Guid userId, CancellationToken cancellationToken = default)
+    public async Task<int> RevokeAllSessionsAsync(
+        Guid userId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            UPDATE Users
-            SET TokenVersion = TokenVersion + 1
-            WHERE Id = @Id
-            RETURNING TokenVersion;
-            """;
-
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        var newVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
-            sql, new { Id = userId }, cancellationToken: cancellationToken));
-        return newVersion ?? throw new ScanAndGo.Application.Exceptions.NotFoundException("User account was not found.");
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            var newVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+                "UPDATE Users SET TokenVersion = TokenVersion + 1 WHERE Id = @Id RETURNING TokenVersion;",
+                new { Id = userId },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            if (newVersion is null)
+            {
+                throw new ScanAndGo.Application.Exceptions.NotFoundException("User account was not found.");
+            }
+
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE RefreshTokens SET RevokedAt = @Now WHERE UserId = @Id AND RevokedAt IS NULL;",
+                new { Id = userId, Now = nowUtc.ToUniversalTime() },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            await transaction.CommitAsync(cancellationToken);
+            return newVersion.Value;
+        }
+        catch
+        {
+            await SafeRollbackAsync(transaction);
+            throw;
+        }
     }
 
     public async Task<int> UpdatePasswordAndRevokeSessionsAsync(

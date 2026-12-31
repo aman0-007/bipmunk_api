@@ -16,7 +16,11 @@ public sealed class RedisRateLimitMiddleware
     public static readonly IReadOnlyDictionary<string, (int PermitLimit, TimeSpan Window, bool PerUser)> Policies =
         new Dictionary<string, (int PermitLimit, TimeSpan Window, bool PerUser)>(StringComparer.OrdinalIgnoreCase)
         {
-            ["auth"] = (10, TimeSpan.FromMinutes(1), false),
+            // Per-IP limits are generous because shoppers on store Wi-Fi share one public IP.
+            // Password guessing against a single account is stopped by the per-account lockout.
+            ["auth"] = (100, TimeSpan.FromMinutes(1), false),
+            ["session"] = (300, TimeSpan.FromMinutes(1), false),
+            ["account"] = (10, TimeSpan.FromMinutes(1), true),
             ["password-reset"] = (5, TimeSpan.FromMinutes(1), false),
             ["checkout"] = (20, TimeSpan.FromMinutes(1), true),
             ["webhook"] = (120, TimeSpan.FromMinutes(1), false)

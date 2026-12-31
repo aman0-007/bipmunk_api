@@ -14,6 +14,7 @@ public sealed class AuthServiceTests
     {
         public List<User> Users { get; } = [];
         public bool ReturnConflictOnCreate { get; set; }
+        public int RevokeAllSessionsCalls { get; private set; }
 
         public Task<User?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
             => Task.FromResult(Users.FirstOrDefault(u => u.Id == id));
@@ -48,8 +49,9 @@ public sealed class AuthServiceTests
             return Task.CompletedTask;
         }
 
-        public Task<int> IncrementTokenVersionAsync(Guid userId, CancellationToken cancellationToken = default)
+        public Task<int> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
         {
+            RevokeAllSessionsCalls++;
             var u = Users.First(x => x.Id == userId);
             return Task.FromResult(++u.TokenVersion);
         }
@@ -110,7 +112,7 @@ public sealed class AuthServiceTests
     [Fact]
     public async Task LoginRefreshReuseAndLogoutAll_FullSessionLifecycleWorks()
     {
-        var (sut, users, refresh, _, hasher, _, sessions, audit, _) = CreateSut();
+        var (sut, users, _, _, hasher, _, sessions, audit, _) = CreateSut();
         var user = new User { Id = Guid.NewGuid(), Email = "user@example.com", PasswordHash = hasher.Hash("StrongPassword123!"), Role = Roles.Shopper, TokenVersion = 1 };
         users.Users.Add(user);
 
@@ -127,8 +129,32 @@ public sealed class AuthServiceTests
 
         // Logout-all bumps TokenVersion in session store
         await sut.LogoutAllAsync(user.Id);
-        Assert.True(refresh.RevokedAllCalled);
+        Assert.Equal(1, users.RevokeAllSessionsCalls);
         Assert.Equal(2, await sessions.GetTokenVersionAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task LoginAsync_SessionsRevokedDuringLogin_ThrowsUnauthorized()
+    {
+        var (sut, users, refresh, _, hasher, _, _, _, _) = CreateSut();
+        users.Users.Add(new User { Id = Guid.NewGuid(), Email = "race@example.com", PasswordHash = hasher.Hash("StrongPassword123!") });
+        refresh.RejectCreate = true;
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() => sut.LoginAsync(new LoginRequest { Email = "race@example.com", Password = "StrongPassword123!" }));
+    }
+
+    [Fact]
+    public async Task RefreshAsync_IssuesAccessTokenWithVersionReadDuringRotation()
+    {
+        var (sut, users, refresh, _, _, _, _, _, _) = CreateSut();
+        var user = new User { Id = Guid.NewGuid(), Email = "race@example.com", TokenVersion = 2 };
+        users.Users.Add(user);
+        // Sessions were revoked (version 1 -> 2) just after the rotation committed.
+        refresh.NextRotation = new RefreshRotationResult(true, false, false, user.Id, Guid.NewGuid(), TokenVersion: 1);
+
+        var result = await sut.RefreshAsync(new RefreshTokenRequest { RefreshToken = "raw" });
+
+        Assert.Equal($"token-{user.Id}-v1", result.AccessToken);
     }
 
     [Fact]

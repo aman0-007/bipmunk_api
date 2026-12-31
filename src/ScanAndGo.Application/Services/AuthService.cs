@@ -174,13 +174,19 @@ public sealed class AuthService : IAuthService
 
         var rawRefreshToken = OpaqueTokenHelper.GenerateToken();
         var refreshExpiresAt = now.Add(RefreshTokenLifetime);
-        await _refreshTokenRepository.CreateAsync(new RefreshToken
+        var refreshTokenStored = await _refreshTokenRepository.TryCreateAsync(new RefreshToken
         {
             UserId = user.Id,
             TokenHash = OpaqueTokenHelper.ComputeSha256Hex(rawRefreshToken),
             FamilyId = Guid.NewGuid(),
             ExpiresAt = refreshExpiresAt
-        }, cancellationToken);
+        }, user.TokenVersion, cancellationToken);
+
+        if (!refreshTokenStored)
+        {
+            // The password changed or sessions were revoked while this login was in progress.
+            throw new UnauthorizedException("Invalid email or password.");
+        }
 
         var tokenResult = _tokenService.GenerateToken(user);
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
@@ -251,6 +257,8 @@ public sealed class AuthService : IAuthService
             throw new UnauthorizedException("Invalid refresh token.");
         }
 
+        // Use the version read under lock during rotation, so a revocation committed since then also covers this token.
+        user.TokenVersion = rotation.TokenVersion;
         await _sessionRevocationStore.SetTokenVersionAsync(user.Id, user.TokenVersion, cancellationToken);
         var tokenResult = _tokenService.GenerateToken(user);
 
@@ -286,9 +294,7 @@ public sealed class AuthService : IAuthService
             throw new UnauthorizedException("A valid authenticated user is required.");
         }
 
-        var now = DateTimeOffset.UtcNow;
-        var newVersion = await _userRepository.IncrementTokenVersionAsync(userId, cancellationToken);
-        await _refreshTokenRepository.RevokeAllForUserAsync(userId, now, cancellationToken);
+        var newVersion = await _userRepository.RevokeAllSessionsAsync(userId, DateTimeOffset.UtcNow, cancellationToken);
         await _sessionRevocationStore.SetTokenVersionAsync(userId, newVersion, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(

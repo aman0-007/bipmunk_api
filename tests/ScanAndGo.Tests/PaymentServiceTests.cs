@@ -53,6 +53,7 @@ public sealed class PaymentServiceTests
 
         public Task<PaymentTransitionResult> MarkOrderRefundedAsync(Guid orderId, string refundReference, bool restock, DateTimeOffset refundedAtUtc, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             RefundCalls++;
             return Task.FromResult(NextTransition ?? new PaymentTransitionResult(true, false, false, orderId, OrderStatuses.Refunded));
         }
@@ -137,6 +138,22 @@ public sealed class PaymentServiceTests
         Assert.Equal(OrderStatuses.Refunded, refund.Status);
         Assert.Equal("razorpay", refund.Provider);
         Assert.Equal(1, gateway.RefundCalls);
+        Assert.Equal(1, repo.RefundCalls);
+        Assert.Single(audit.Entries, e => e.Action == "order.refunded");
+    }
+
+    [Fact]
+    public async Task RefundOrderAsync_ClientDisconnectsDuringGatewayCall_StillRecordsRefund()
+    {
+        var (sut, repo, gateway, audit, _, _) = CreateSut();
+        var orderId = Guid.NewGuid();
+        repo.Order = new OrderResponseDto { Id = orderId, UserId = Guid.NewGuid(), ProviderPaymentId = "order_rzp_1", TotalAmount = 20.00m, Status = OrderStatuses.Completed };
+        using var cts = new CancellationTokenSource();
+        gateway.OnRefund = cts.Cancel;
+
+        var refund = await sut.RefundOrderAsync(orderId, null, Guid.NewGuid(), cts.Token);
+
+        Assert.Equal(OrderStatuses.Refunded, refund.Status);
         Assert.Equal(1, repo.RefundCalls);
         Assert.Single(audit.Entries, e => e.Action == "order.refunded");
     }

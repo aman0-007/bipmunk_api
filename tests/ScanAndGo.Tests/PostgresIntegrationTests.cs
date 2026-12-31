@@ -62,7 +62,7 @@ public sealed class PostgresIntegrationTests
         var rt1 = OpaqueTokenHelper.ComputeSha256Hex($"rt1-{suffix}");
         var rt2 = OpaqueTokenHelper.ComputeSha256Hex($"rt2-{suffix}");
         var rt3 = OpaqueTokenHelper.ComputeSha256Hex($"rt3-{suffix}");
-        await refreshRepo.CreateAsync(new RefreshToken { UserId = userId.Value, TokenHash = rt1, FamilyId = familyId, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) });
+        Assert.True(await refreshRepo.TryCreateAsync(new RefreshToken { UserId = userId.Value, TokenHash = rt1, FamilyId = familyId, ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) }, expectedTokenVersion: 1));
         var rotOk = await refreshRepo.RotateAsync(rt1, rt2, DateTimeOffset.UtcNow.AddDays(1), DateTimeOffset.UtcNow);
         Assert.True(rotOk.Found && !rotOk.ReuseDetected && !rotOk.Expired);
         var rotReuse = await refreshRepo.RotateAsync(rt1, rt3, DateTimeOffset.UtcNow.AddDays(1), DateTimeOffset.UtcNow);
@@ -142,5 +142,46 @@ public sealed class PostgresIntegrationTests
         // GDPR anonymization preserves order history & revokes tokens
         Assert.NotNull(await userRepo.AnonymizeAsync(userId.Value, $"deleted_{userId.Value:N}@anonymized.local", hasher.Hash("unused-secret-123!"), DateTimeOffset.UtcNow));
         Assert.NotNull(await orderRepo.GetByIdAsync(checkout.Order.Id, userId.Value, isAdmin: true));
+    }
+
+    [Fact]
+    public async Task SessionRevocation_RacingRefreshOrLogin_LeavesNoActiveRefreshToken()
+    {
+        var connStr = GetConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = connStr })
+            .Build();
+        await using var factory = new DbConnectionFactory(config);
+        await new DatabaseMigration(factory, NullLogger<DatabaseMigration>.Instance).RunAsync("up");
+        var userRepo = new UserRepository(factory);
+        var refreshRepo = new RefreshTokenRepository(factory);
+        var expires = DateTimeOffset.UtcNow.AddDays(1);
+
+        for (var i = 0; i < 100; i++)
+        {
+            var id = Guid.NewGuid().ToString("N");
+            var userId = (await userRepo.TryCreateAsync(new User { Email = $"race_{id}@example.com", PasswordHash = "x" }))!.Value;
+            Assert.True(await refreshRepo.TryCreateAsync(
+                new RefreshToken { UserId = userId, TokenHash = $"old{id}", FamilyId = Guid.NewGuid(), ExpiresAt = expires }, 1));
+
+            var refresh = Task.Run(() => refreshRepo.RotateAsync($"old{id}", $"new{id}", expires, DateTimeOffset.UtcNow));
+            var login = Task.Run(() => refreshRepo.TryCreateAsync(
+                new RefreshToken { UserId = userId, TokenHash = $"login{id}", FamilyId = Guid.NewGuid(), ExpiresAt = expires }, 1));
+            var revoke = Task.Run(() => i % 2 == 0
+                ? userRepo.RevokeAllSessionsAsync(userId, DateTimeOffset.UtcNow)
+                : userRepo.UpdatePasswordAndRevokeSessionsAsync(userId, "y", DateTimeOffset.UtcNow));
+            await Task.WhenAll(refresh, login, revoke);
+
+            await using var connection = await factory.OpenConnectionAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM RefreshTokens WHERE UserId = @id AND RevokedAt IS NULL;";
+            command.Parameters.AddWithValue("id", userId);
+            Assert.Equal(0L, await command.ExecuteScalarAsync());
+        }
     }
 }

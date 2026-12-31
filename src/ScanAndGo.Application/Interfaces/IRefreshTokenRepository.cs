@@ -7,11 +7,19 @@ public sealed record RefreshRotationResult(
     bool ReuseDetected,
     bool Expired,
     Guid UserId,
-    Guid FamilyId);
+    Guid FamilyId,
+    int TokenVersion = 0);
 
 public interface IRefreshTokenRepository
 {
-    Task CreateAsync(RefreshToken refreshToken, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Stores a new refresh token only if the user's TokenVersion still equals <paramref name="expectedTokenVersion"/>.
+    /// Returns false when sessions were revoked after the caller loaded the user.
+    /// </summary>
+    Task<bool> TryCreateAsync(
+        RefreshToken refreshToken,
+        int expectedTokenVersion,
+        CancellationToken cancellationToken = default);
 
     Task<RefreshRotationResult> RotateAsync(
         string currentTokenHash,
@@ -21,6 +29,4 @@ public interface IRefreshTokenRepository
         CancellationToken cancellationToken = default);
 
     Task RevokeByHashAsync(string tokenHash, DateTimeOffset nowUtc, CancellationToken cancellationToken = default);
-
-    Task RevokeAllForUserAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken = default);
 }

@@ -14,24 +14,35 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task CreateAsync(RefreshToken refreshToken, CancellationToken cancellationToken = default)
+    public async Task<bool> TryCreateAsync(
+        RefreshToken refreshToken,
+        int expectedTokenVersion,
+        CancellationToken cancellationToken = default)
     {
+        // FOR SHARE waits for an in-flight session revocation and then re-checks TokenVersion.
         const string sql = """
             INSERT INTO RefreshTokens (UserId, TokenHash, FamilyId, ExpiresAt)
-            VALUES (@UserId, @TokenHash, @FamilyId, @ExpiresAt);
+            SELECT u.Id, @TokenHash, @FamilyId, @ExpiresAt
+            FROM Users u
+            WHERE u.Id = @UserId
+              AND u.TokenVersion = @ExpectedTokenVersion
+            FOR SHARE;
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await connection.ExecuteAsync(new CommandDefinition(
+        var inserted = await connection.ExecuteAsync(new CommandDefinition(
             sql,
             new
             {
                 refreshToken.UserId,
                 refreshToken.TokenHash,
                 refreshToken.FamilyId,
-                ExpiresAt = refreshToken.ExpiresAt.ToUniversalTime()
+                ExpiresAt = refreshToken.ExpiresAt.ToUniversalTime(),
+                ExpectedTokenVersion = expectedTokenVersion
             },
             cancellationToken: cancellationToken));
+
+        return inserted == 1;
     }
 
     public async Task<RefreshRotationResult> RotateAsync(
@@ -46,6 +57,25 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
 
         try
         {
+            // Lock Users before RefreshTokens, as every revocation path does. A concurrent password change,
+            // reset or logout-all then runs entirely before or after this rotation and cannot miss the new token.
+            var tokenVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+                """
+                SELECT TokenVersion
+                FROM Users
+                WHERE Id = (SELECT UserId FROM RefreshTokens WHERE TokenHash = @TokenHash)
+                FOR SHARE;
+                """,
+                new { TokenHash = currentTokenHash },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            if (tokenVersion is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new RefreshRotationResult(false, false, false, Guid.Empty, Guid.Empty);
+            }
+
             const string selectSql = """
                 SELECT Id, UserId, TokenHash, FamilyId, ExpiresAt, RevokedAt, ReplacedByTokenHash
                 FROM RefreshTokens
@@ -127,7 +157,8 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
                 cancellationToken: cancellationToken));
 
             await transaction.CommitAsync(cancellationToken);
-            return new RefreshRotationResult(true, ReuseDetected: false, Expired: false, existing.UserId, existing.FamilyId);
+            return new RefreshRotationResult(
+                true, ReuseDetected: false, Expired: false, existing.UserId, existing.FamilyId, tokenVersion.Value);
         }
         catch
         {
@@ -155,22 +186,6 @@ public sealed class RefreshTokenRepository : IRefreshTokenRepository
         await connection.ExecuteAsync(new CommandDefinition(
             sql,
             new { TokenHash = tokenHash, Now = nowUtc.ToUniversalTime() },
-            cancellationToken: cancellationToken));
-    }
-
-    public async Task RevokeAllForUserAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
-    {
-        const string sql = """
-            UPDATE RefreshTokens
-            SET RevokedAt = @Now
-            WHERE UserId = @UserId
-              AND RevokedAt IS NULL;
-            """;
-
-        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await connection.ExecuteAsync(new CommandDefinition(
-            sql,
-            new { UserId = userId, Now = nowUtc.ToUniversalTime() },
             cancellationToken: cancellationToken));
     }
 }

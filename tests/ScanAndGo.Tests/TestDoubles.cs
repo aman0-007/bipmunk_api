@@ -92,6 +92,7 @@ internal sealed class FakePaymentGatewayClient(string providerName = "razorpay")
     public string ProviderName => providerName;
     public int CreateCalls { get; private set; }
     public int RefundCalls { get; private set; }
+    public Action? OnRefund { get; set; }
 
     public Task<GatewayPaymentOrder> CreatePaymentOrderAsync(Guid orderId, decimal amount, string currency, string paymentReference, CancellationToken cancellationToken = default)
     {
@@ -104,6 +105,8 @@ internal sealed class FakePaymentGatewayClient(string providerName = "razorpay")
     public Task<GatewayRefundResult> RefundPaymentAsync(string providerPaymentId, decimal amount, string currency, string reason, CancellationToken cancellationToken = default)
     {
         RefundCalls++;
+        OnRefund?.Invoke();
+        cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(new GatewayRefundResult(providerName, $"rfnd_test_{RefundCalls}", "succeeded"));
     }
 }
@@ -118,13 +121,14 @@ internal sealed class FakeRefreshTokenRepository : IRefreshTokenRepository
 {
     public List<RefreshToken> Tokens { get; } = [];
     public RefreshRotationResult? NextRotation { get; set; }
-    public bool RevokedAllCalled { get; private set; }
+    public bool RejectCreate { get; set; }
     public string? LastRevokedHash { get; private set; }
 
-    public Task CreateAsync(RefreshToken refreshToken, CancellationToken cancellationToken = default)
+    public Task<bool> TryCreateAsync(RefreshToken refreshToken, int expectedTokenVersion, CancellationToken cancellationToken = default)
     {
+        if (RejectCreate) return Task.FromResult(false);
         Tokens.Add(refreshToken);
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public Task<RefreshRotationResult> RotateAsync(string currentTokenHash, string newTokenHash, DateTimeOffset newExpiresAtUtc, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
@@ -145,7 +149,7 @@ internal sealed class FakeRefreshTokenRepository : IRefreshTokenRepository
         existing.RevokedAt = nowUtc;
         existing.ReplacedByTokenHash = newTokenHash;
         Tokens.Add(new RefreshToken { UserId = existing.UserId, TokenHash = newTokenHash, FamilyId = existing.FamilyId, ExpiresAt = newExpiresAtUtc });
-        return Task.FromResult(new RefreshRotationResult(true, false, false, existing.UserId, existing.FamilyId));
+        return Task.FromResult(new RefreshRotationResult(true, false, false, existing.UserId, existing.FamilyId, TokenVersion: 1));
     }
 
     public Task RevokeByHashAsync(string tokenHash, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
@@ -153,13 +157,6 @@ internal sealed class FakeRefreshTokenRepository : IRefreshTokenRepository
         LastRevokedHash = tokenHash;
         var existing = Tokens.FirstOrDefault(t => t.TokenHash == tokenHash);
         if (existing is not null) existing.RevokedAt ??= nowUtc;
-        return Task.CompletedTask;
-    }
-
-    public Task RevokeAllForUserAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
-    {
-        RevokedAllCalled = true;
-        foreach (var t in Tokens.Where(t => t.UserId == userId)) t.RevokedAt ??= nowUtc;
         return Task.CompletedTask;
     }
 }

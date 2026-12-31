@@ -339,8 +339,10 @@ public sealed class PaymentService : IPaymentService
         }
 
         // Atomically claim the order before invoking the external payment gateway to prevent concurrent double refunds.
+        // From here on the refund must run to completion: a client disconnect must not leave the claim behind,
+        // or money returned without the order being updated, so the request's cancellation token is not used.
         var claimRef = $"pending:{Guid.NewGuid():N}";
-        var claimed = await _orderRepository.TryClaimOrderForRefundAsync(order.Id, claimRef, cancellationToken);
+        var claimed = await _orderRepository.TryClaimOrderForRefundAsync(order.Id, claimRef, CancellationToken.None);
         if (!claimed)
         {
             throw new ConflictException("A refund is already in progress or has already been processed for this order.");
@@ -350,7 +352,7 @@ public sealed class PaymentService : IPaymentService
         try
         {
             gatewayRefund = await _gatewayClient.RefundPaymentAsync(
-                providerPaymentId, order.TotalAmount, DefaultCurrency, reason, cancellationToken);
+                providerPaymentId, order.TotalAmount, DefaultCurrency, reason, CancellationToken.None);
         }
         catch
         {
@@ -366,8 +368,21 @@ public sealed class PaymentService : IPaymentService
         }
 
         var refundedAt = DateTimeOffset.UtcNow;
-        var transition = await _orderRepository.MarkOrderRefundedAsync(
-            order.Id, gatewayRefund.RefundReference, restock, refundedAt, cancellationToken);
+        PaymentTransitionResult transition;
+        try
+        {
+            transition = await _orderRepository.MarkOrderRefundedAsync(
+                order.Id, gatewayRefund.RefundReference, restock, refundedAt, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // Keep the claim: the money is already returned, so allowing a retry could refund twice.
+            _logger.LogCritical(
+                ex,
+                "Gateway refund {RefundReference} succeeded for Order {OrderId} but the order could not be updated. Manual reconciliation required.",
+                gatewayRefund.RefundReference, order.Id);
+            throw;
+        }
 
         if (!transition.Found)
         {
@@ -385,7 +400,7 @@ public sealed class PaymentService : IPaymentService
             "Order",
             order.Id.ToString(),
             new { gatewayRefund.Provider, gatewayRefund.RefundReference, Reason = reason, Restock = restock },
-            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+            _correlationIdAccessor.CurrentCorrelationId), CancellationToken.None);
 
         return new RefundOrderResult(
             order.Id,

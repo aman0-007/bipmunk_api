@@ -18,7 +18,10 @@ public interface IUserRepository
 
     Task ResetFailedLoginsAsync(Guid userId, CancellationToken cancellationToken = default);
 
-    Task<int> IncrementTokenVersionAsync(Guid userId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Atomically bumps TokenVersion and revokes every refresh token; returns the new TokenVersion.
+    /// </summary>
+    Task<int> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken = default);
 
     Task<int> UpdatePasswordAndRevokeSessionsAsync(
         Guid userId,
