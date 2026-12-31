@@ -207,7 +207,7 @@ public sealed class OrderRepository : IOrderRepository
 
             foreach (var product in lockedProducts.Values)
             {
-                await _productCache.RemoveByBarcodeAsync(product.Barcode, CancellationToken.None);
+                await _productCache.RemoveByBarcodeAsync(product.StoreId, product.Barcode, CancellationToken.None);
             }
 
             var response = new OrderResponseDto
@@ -520,7 +520,8 @@ public sealed class OrderRepository : IOrderRepository
 
             if (paidAmount != order.TotalAmount)
             {
-                await transaction.CommitAsync(cancellationToken);
+                // Roll back so the EventId is not consumed and a redelivery reports the mismatch again.
+                await transaction.RollbackAsync(CancellationToken.None);
                 return new PaymentTransitionResult(true, false, true, order.Id, order.Status);
             }
 
@@ -667,18 +668,18 @@ public sealed class OrderRepository : IOrderRepository
                 transaction,
                 cancellationToken: cancellationToken));
 
-            var restockedBarcodes = new List<string>();
+            var restockedProducts = new List<RestockedProductRow>();
             if (restock)
             {
-                restockedBarcodes = await RestockOrderItemsDeterministicallyAsync(
+                restockedProducts = await RestockOrderItemsDeterministicallyAsync(
                     connection, transaction, [order.Id], cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
 
-            foreach (var barcode in restockedBarcodes)
+            foreach (var product in restockedProducts)
             {
-                await _productCache.RemoveByBarcodeAsync(barcode, CancellationToken.None);
+                await _productCache.RemoveByBarcodeAsync(product.StoreId, product.Barcode, CancellationToken.None);
             }
 
             return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Refunded);
@@ -790,7 +791,7 @@ public sealed class OrderRepository : IOrderRepository
                 transaction,
                 cancellationToken: cancellationToken));
 
-            var restockedBarcodes = await RestockOrderItemsDeterministicallyAsync(
+            var restockedProducts = await RestockOrderItemsDeterministicallyAsync(
                 connection, transaction, expiredIds, cancellationToken);
 
             // Insert audit log entries atomically in the same transaction.
@@ -807,9 +808,9 @@ public sealed class OrderRepository : IOrderRepository
 
             await transaction.CommitAsync(cancellationToken);
 
-            foreach (var barcode in restockedBarcodes)
+            foreach (var product in restockedProducts)
             {
-                await _productCache.RemoveByBarcodeAsync(barcode, CancellationToken.None);
+                await _productCache.RemoveByBarcodeAsync(product.StoreId, product.Barcode, CancellationToken.None);
             }
 
             return new AbandonedOrderExpiryResult(expiredIds);
@@ -821,7 +822,7 @@ public sealed class OrderRepository : IOrderRepository
         }
     }
 
-    private static async Task<List<string>> RestockOrderItemsDeterministicallyAsync(
+    private static async Task<List<RestockedProductRow>> RestockOrderItemsDeterministicallyAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         Guid[] orderIds,
@@ -860,10 +861,10 @@ public sealed class OrderRepository : IOrderRepository
                 GROUP BY ProductId
             ) AS agg
             WHERE p.Id = agg.ProductId
-            RETURNING p.Barcode;
+            RETURNING p.StoreId, p.Barcode;
             """;
 
-        return (await connection.QueryAsync<string>(new CommandDefinition(
+        return (await connection.QueryAsync<RestockedProductRow>(new CommandDefinition(
             restockBatchSql,
             new { Ids = orderIds },
             transaction,
@@ -970,14 +971,14 @@ public sealed class OrderRepository : IOrderRepository
                 transaction,
                 cancellationToken: cancellationToken));
 
-            var restockedBarcodes = await RestockOrderItemsDeterministicallyAsync(
+            var restockedProducts = await RestockOrderItemsDeterministicallyAsync(
                 connection, transaction, [order.Id], cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
 
-            foreach (var barcode in restockedBarcodes)
+            foreach (var product in restockedProducts)
             {
-                await _productCache.RemoveByBarcodeAsync(barcode, CancellationToken.None);
+                await _productCache.RemoveByBarcodeAsync(product.StoreId, product.Barcode, CancellationToken.None);
             }
 
             return new PaymentTransitionResult(true, false, false, order.Id, OrderStatuses.Cancelled);
@@ -1079,6 +1080,12 @@ public sealed class OrderRepository : IOrderRepository
         public decimal Price { get; set; }
         public int StockQuantity { get; set; }
         public bool IsActive { get; set; }
+    }
+
+    private sealed class RestockedProductRow
+    {
+        public Guid StoreId { get; set; }
+        public string Barcode { get; set; } = string.Empty;
     }
 
     private sealed class InsertedOrderRow

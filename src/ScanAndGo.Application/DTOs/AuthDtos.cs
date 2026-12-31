@@ -76,6 +76,20 @@ public sealed class ChangePasswordRequest
     public string NewPassword { get; set; } = string.Empty;
 }
 
+public sealed class SetUserRoleRequest
+{
+    [Required]
+    [MaxLength(255)]
+    public string Email { get; set; } = string.Empty;
+
+    /// <summary>
+    /// "Staff" or "Shopper". Admin cannot be granted through the API.
+    /// </summary>
+    [Required]
+    [MaxLength(50)]
+    public string Role { get; set; } = string.Empty;
+}
+
 public sealed record AuthResponseDto(
     string AccessToken,
     string TokenType,

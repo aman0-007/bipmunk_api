@@ -95,7 +95,7 @@ public sealed class DatabaseSeeder
             const string insertProductSql = """
                 INSERT INTO Products (Barcode, Name, Price, StockQuantity)
                 VALUES (@Barcode, @Name, @Price, @StockQuantity)
-                ON CONFLICT (Barcode) DO NOTHING;
+                ON CONFLICT (StoreId, Barcode) DO NOTHING;
                 """;
 
             var products = new[]

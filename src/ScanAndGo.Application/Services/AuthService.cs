@@ -23,6 +23,9 @@ public sealed class AuthService : IAuthService
 
     private const string GenericRegistrationMessage =
         "If the email is eligible, the account has been registered.";
+    // Shared by every login failure, including lockout, so responses never reveal whether an email is registered.
+    private const string LoginFailedMessage =
+        "Invalid email or password. Accounts are temporarily locked after too many failed attempts.";
     private const string GenericForgotPasswordMessage =
         "If an account exists for that email, password reset instructions have been sent.";
 
@@ -135,11 +138,12 @@ public sealed class AuthService : IAuthService
                 null,
                 new { Reason = "unknown_account" },
                 _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
-            throw new UnauthorizedException("Invalid email or password.");
+            throw new UnauthorizedException(LoginFailedMessage);
         }
 
         if (user.LockoutUntil is not null && user.LockoutUntil > now)
         {
+            await _passwordHasher.VerifyDummyAsync(request.Password, cancellationToken);
             _metrics.RecordAuthFailure();
             await _auditLogRepository.AppendAsync(new AuditLogEntry(
                 user.Id,
@@ -148,7 +152,7 @@ public sealed class AuthService : IAuthService
                 user.Id.ToString(),
                 new { LockoutUntil = user.LockoutUntil },
                 _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
-            throw new LockedException("Account is temporarily locked due to too many failed login attempts.");
+            throw new UnauthorizedException(LoginFailedMessage);
         }
 
         if (!await _passwordHasher.VerifyAsync(request.Password, user.PasswordHash, cancellationToken))
@@ -162,7 +166,7 @@ public sealed class AuthService : IAuthService
                 user.Id.ToString(),
                 new { Reason = "invalid_password" },
                 _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
-            throw new UnauthorizedException("Invalid email or password.");
+            throw new UnauthorizedException(LoginFailedMessage);
         }
 
         if (user.FailedLoginAttempts > 0 || user.LockoutUntil is not null)
@@ -185,7 +189,7 @@ public sealed class AuthService : IAuthService
         if (!refreshTokenStored)
         {
             // The password changed or sessions were revoked while this login was in progress.
-            throw new UnauthorizedException("Invalid email or password.");
+            throw new UnauthorizedException(LoginFailedMessage);
         }
 
         var tokenResult = _tokenService.GenerateToken(user);

@@ -14,6 +14,8 @@ public interface IAdminService
 
     Task CancelOrderAsync(Guid orderId, Guid adminUserId, CancellationToken cancellationToken = default);
 
+    Task SetUserRoleAsync(SetUserRoleRequest? request, Guid adminUserId, CancellationToken cancellationToken = default);
+
     Task<PagedResult<AuditLogDto>> GetAuditLogsAsync(
         int page = 1,
         int pageSize = 20,

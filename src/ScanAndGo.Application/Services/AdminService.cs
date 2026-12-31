@@ -13,15 +13,21 @@ public sealed class AdminService : IAdminService
     private const int MaxActionLength = 100;
 
     private readonly IOrderRepository _orderRepository;
+    private readonly IUserRepository _userRepository;
+    private readonly ISessionRevocationStore _sessionRevocationStore;
     private readonly IAuditLogRepository _auditLogRepository;
     private readonly ICorrelationIdAccessor _correlationIdAccessor;
 
     public AdminService(
         IOrderRepository orderRepository,
+        IUserRepository userRepository,
+        ISessionRevocationStore sessionRevocationStore,
         IAuditLogRepository auditLogRepository,
         ICorrelationIdAccessor correlationIdAccessor)
     {
         _orderRepository = orderRepository;
+        _userRepository = userRepository;
+        _sessionRevocationStore = sessionRevocationStore;
         _auditLogRepository = auditLogRepository;
         _correlationIdAccessor = correlationIdAccessor;
     }
@@ -84,6 +90,50 @@ public sealed class AdminService : IAdminService
             "Order",
             orderId.ToString(),
             new { NewStatus = result.OrderStatus },
+            _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
+    }
+
+    public async Task SetUserRoleAsync(
+        SetUserRoleRequest? request,
+        Guid adminUserId,
+        CancellationToken cancellationToken = default)
+    {
+        if (adminUserId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Email))
+        {
+            throw new ValidationException("Email is required.");
+        }
+
+        var role = request.Role?.Trim().ToLowerInvariant() switch
+        {
+            "staff" => Roles.Staff,
+            "shopper" => Roles.Shopper,
+            _ => throw new ValidationException("Role must be 'Staff' or 'Shopper'.")
+        };
+
+        var user = await _userRepository.GetByEmailAsync(request.Email.Trim().ToLowerInvariant(), cancellationToken)
+            ?? throw new NotFoundException("User account was not found.");
+
+        if (string.Equals(user.Role, role, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var newTokenVersion = await _userRepository.SetRoleAsync(user.Id, role, DateTimeOffset.UtcNow, cancellationToken)
+            ?? throw new ConflictException("The role of an admin account cannot be changed.");
+
+        await _sessionRevocationStore.SetTokenVersionAsync(user.Id, newTokenVersion, cancellationToken);
+
+        await _auditLogRepository.AppendAsync(new AuditLogEntry(
+            adminUserId,
+            "user.role_changed",
+            "User",
+            user.Id.ToString(),
+            new { OldRole = user.Role, NewRole = role },
             _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
     }
 

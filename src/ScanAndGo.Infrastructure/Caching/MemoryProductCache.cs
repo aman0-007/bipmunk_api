@@ -19,14 +19,14 @@ public sealed class MemoryProductCache : IProductCache
         _memoryCache = memoryCache;
     }
 
-    public ProductDto? GetByBarcode(string barcode)
-        => _memoryCache.TryGetValue(BuildKey(barcode), out ProductDto? product) ? product : null;
+    public ProductDto? GetByBarcode(Guid storeId, string barcode)
+        => _memoryCache.TryGetValue(BuildKey(storeId, barcode), out ProductDto? product) ? product : null;
 
-    public void SetByBarcode(string barcode, ProductDto product)
-        => _memoryCache.Set(BuildKey(barcode), product, DefaultEntryOptions);
+    public void SetByBarcode(Guid storeId, string barcode, ProductDto product)
+        => _memoryCache.Set(BuildKey(storeId, barcode), product, DefaultEntryOptions);
 
-    public void RemoveByBarcode(string barcode)
-        => _memoryCache.Remove(BuildKey(barcode));
+    public void RemoveByBarcode(Guid storeId, string barcode)
+        => _memoryCache.Remove(BuildKey(storeId, barcode));
 
-    private static string BuildKey(string barcode) => $"product:barcode:{barcode}";
+    private static string BuildKey(Guid storeId, string barcode) => $"product:barcode:{storeId:N}:{barcode}";
 }

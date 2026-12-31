@@ -23,6 +23,12 @@ public interface IUserRepository
     /// </summary>
     Task<int> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sets the role of a non-admin user and revokes their sessions, since the role is embedded in issued JWTs.
+    /// Returns the new TokenVersion, or null when the user is missing or is an admin.
+    /// </summary>
+    Task<int?> SetRoleAsync(Guid userId, string role, DateTimeOffset nowUtc, CancellationToken cancellationToken = default);
+
     Task<int> UpdatePasswordAndRevokeSessionsAsync(
         Guid userId,
         string newPasswordHash,

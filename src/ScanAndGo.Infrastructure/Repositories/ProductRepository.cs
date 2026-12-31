@@ -32,6 +32,7 @@ public sealed class ProductRepository : IProductRepository
     }
 
     public async Task<Product?> GetByBarcodeAsync(
+        Guid storeId,
         string barcode,
         bool includeInactive = false,
         CancellationToken cancellationToken = default)
@@ -39,7 +40,8 @@ public sealed class ProductRepository : IProductRepository
         const string sql = """
             SELECT Id, StoreId, Barcode, Name, Category, Price, StockQuantity, IsActive, CreatedAt, UpdatedAt
             FROM Products
-            WHERE Barcode = @Barcode
+            WHERE StoreId = @StoreId
+              AND Barcode = @Barcode
               AND (@IncludeInactive = TRUE OR IsActive = TRUE);
             """;
 
@@ -47,7 +49,7 @@ public sealed class ProductRepository : IProductRepository
         return await connection.QuerySingleOrDefaultAsync<Product>(
             new CommandDefinition(
                 sql,
-                new { Barcode = barcode, IncludeInactive = includeInactive },
+                new { StoreId = storeId, Barcode = barcode, IncludeInactive = includeInactive },
                 cancellationToken: cancellationToken));
     }
 
@@ -125,7 +127,7 @@ public sealed class ProductRepository : IProductRepository
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            throw new ConflictException("A product with this barcode already exists.");
+            throw new ConflictException("A product with this barcode already exists in this store.");
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
         {

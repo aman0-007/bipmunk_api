@@ -23,11 +23,11 @@ public sealed class RedisProductCache : IProductCache
         _logger = logger;
     }
 
-    public ProductDto? GetByBarcode(string barcode)
+    public ProductDto? GetByBarcode(Guid storeId, string barcode)
     {
         try
         {
-            var json = _distributedCache.GetString(BuildKey(barcode));
+            var json = _distributedCache.GetString(BuildKey(storeId, barcode));
             return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<ProductDto>(json);
         }
         catch (Exception ex)
@@ -37,12 +37,12 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    public void SetByBarcode(string barcode, ProductDto product)
+    public void SetByBarcode(Guid storeId, string barcode, ProductDto product)
     {
         try
         {
             var json = JsonSerializer.Serialize(product);
-            _distributedCache.SetString(BuildKey(barcode), json, DefaultEntryOptions);
+            _distributedCache.SetString(BuildKey(storeId, barcode), json, DefaultEntryOptions);
         }
         catch (Exception ex)
         {
@@ -50,11 +50,11 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    public void RemoveByBarcode(string barcode)
+    public void RemoveByBarcode(Guid storeId, string barcode)
     {
         try
         {
-            _distributedCache.Remove(BuildKey(barcode));
+            _distributedCache.Remove(BuildKey(storeId, barcode));
         }
         catch (Exception ex)
         {
@@ -62,11 +62,11 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    public async Task<ProductDto?> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    public async Task<ProductDto?> GetByBarcodeAsync(Guid storeId, string barcode, CancellationToken cancellationToken = default)
     {
         try
         {
-            var json = await _distributedCache.GetStringAsync(BuildKey(barcode), cancellationToken);
+            var json = await _distributedCache.GetStringAsync(BuildKey(storeId, barcode), cancellationToken);
             return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<ProductDto>(json);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -80,12 +80,12 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    public async Task SetByBarcodeAsync(string barcode, ProductDto product, CancellationToken cancellationToken = default)
+    public async Task SetByBarcodeAsync(Guid storeId, string barcode, ProductDto product, CancellationToken cancellationToken = default)
     {
         try
         {
             var json = JsonSerializer.Serialize(product);
-            await _distributedCache.SetStringAsync(BuildKey(barcode), json, DefaultEntryOptions, cancellationToken);
+            await _distributedCache.SetStringAsync(BuildKey(storeId, barcode), json, DefaultEntryOptions, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -97,11 +97,11 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    public async Task RemoveByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    public async Task RemoveByBarcodeAsync(Guid storeId, string barcode, CancellationToken cancellationToken = default)
     {
         try
         {
-            await _distributedCache.RemoveAsync(BuildKey(barcode), cancellationToken);
+            await _distributedCache.RemoveAsync(BuildKey(storeId, barcode), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -113,5 +113,5 @@ public sealed class RedisProductCache : IProductCache
         }
     }
 
-    private static string BuildKey(string barcode) => $"product:barcode:{barcode}";
+    private static string BuildKey(Guid storeId, string barcode) => $"product:barcode:{storeId:N}:{barcode}";
 }

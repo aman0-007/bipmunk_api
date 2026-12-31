@@ -40,6 +40,9 @@ public sealed class ProductsController : ControllerBase
         return Ok(products);
     }
 
+    /// <summary>
+    /// Looks up a product by barcode in the given store, or in the default store when storeId is omitted.
+    /// </summary>
     [HttpGet("{barcode}")]
     [ProducesResponseType<ProductDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -47,9 +50,10 @@ public sealed class ProductsController : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ProductDto>> GetProductByBarcode(
         string barcode,
-        CancellationToken cancellationToken)
+        [FromQuery] Guid? storeId = null,
+        CancellationToken cancellationToken = default)
     {
-        var product = await _productService.GetByBarcodeAsync(barcode, User.IsInRole(Roles.Admin), cancellationToken);
+        var product = await _productService.GetByBarcodeAsync(barcode, storeId, User.IsInRole(Roles.Admin), cancellationToken);
         return Ok(product);
     }
 
@@ -65,7 +69,7 @@ public sealed class ProductsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var created = await _productService.CreateProductAsync(request, GetUserIdFromToken(), cancellationToken);
-        return CreatedAtAction(nameof(GetProductByBarcode), new { barcode = created.Barcode }, created);
+        return CreatedAtAction(nameof(GetProductByBarcode), new { barcode = created.Barcode, storeId = created.StoreId }, created);
     }
 
     [HttpPut("{id:guid}")]

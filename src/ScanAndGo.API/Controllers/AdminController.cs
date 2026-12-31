@@ -71,6 +71,24 @@ public sealed class AdminController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Makes a registered user Staff (may verify exit passes) or returns them to Shopper. The user must log in again.
+    /// </summary>
+    [HttpPut("users/role")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetUserRole(
+        [FromBody] SetUserRoleRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await _adminService.SetUserRoleAsync(request, GetUserIdFromToken(), cancellationToken);
+        return NoContent();
+    }
+
     [HttpGet("audit-logs")]
     [ProducesResponseType<PagedResult<AuditLogDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

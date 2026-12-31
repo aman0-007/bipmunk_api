@@ -5,8 +5,10 @@ Clean Architecture backend API (.NET 10, Dapper, PostgreSQL, Redis) for the Scan
 ## Key Features
 - **Auth & Sessions**: JWT (short-lived, `TokenVersion`-revoked), opaque rotating **refresh tokens** with family reuse detection, `logout` / `logout-all`, **forgot/reset password**, **change password**, and per-account **lockout** (`423 Locked`).
 - **Checkout & Payments**: Atomic `FOR UPDATE` checkout, `UNNEST` batching, configurable tax, `Idempotency-Key`, **Stripe/Razorpay-style dummy gateway** (`DummyPaymentGatewayClient`), HMAC-SHA256 webhooks with `EventId` deduplication, gated simulator (`/api/v1/payments/dummy/simulate`), and Admin **refunds** with optional stock restoration.
+- **Roles**: `Shopper`, `Staff` (may verify exit passes) and `Admin`. An admin promotes a registered user with `PUT /api/v1/admin/users/role`.
+- **Data Retention**: `DataRetentionService` deletes long-expired tokens and old webhook event IDs hourly (`DataRetention` settings). Orders and audit logs are kept.
 - **Abandoned-Order Expiry**: Background worker (`ExpiredOrderCleanupService`) using `FOR UPDATE SKIP LOCKED` to cancel unpaid `Pending` orders and restore stock safely across replicas.
-- **Scan & Go Ops**: Single-use signed Exit QR passes, product search/category/store filtering, soft delete, multi-store `Stores` schema, immutable `AuditLogs`, GDPR account anonymization (`DELETE /api/v1/users/me`).
+- **Scan & Go Ops**: Single-use signed Exit QR passes, product search/category/store filtering, soft delete, multi-store `Stores` schema with per-store barcodes, immutable `AuditLogs`, GDPR account anonymization (`DELETE /api/v1/users/me`).
 - **Scale & Observability**: **Redis-backed atomic Lua rate limiting**, distributed caching & session revocation (graceful in-memory fallback), `X-Correlation-ID`, JSON structured logging, OpenTelemetry tracing/metrics (OTLP), Swagger/OpenAPI `10.3.1` (Development only), and GitHub Actions CI.
 - **TLS & Secret Manager**: Optional Caddy automatic HTTPS (`--profile tls`), `/run/secrets` key-per-file secret loading (Docker/Kubernetes/Vault CSI compatible), and `scripts/generate-secrets.sh`.
 
@@ -14,9 +16,11 @@ Clean Architecture backend API (.NET 10, Dapper, PostgreSQL, Redis) for the Scan
 
 ```bash
 cp .env.example .env                # fill in secrets (or run ./scripts/generate-secrets.sh for /run/secrets)
-docker compose up -d --build        # Postgres + migrations (db001–db004) + API
+docker compose up -d --build        # Postgres + migrations (db001–db006) + API
 docker compose --profile seed run --rm seeder
 ```
+
+**Running more than one API instance:** enable Redis. Without it each instance counts rate limits separately, and a session revoked on one instance can stay usable on another for up to 30 seconds.
 
 Optional profiles:
 - `--profile redis` — Redis 7 for distributed cache, session revocation & atomic rate limiting (set `REDIS_CONNECTION_STRING=redis:6379`).

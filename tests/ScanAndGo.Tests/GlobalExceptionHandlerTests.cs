@@ -28,7 +28,9 @@ public sealed class GlobalExceptionHandlerTests
             (new UnauthorizedException("denied"), StatusCodes.Status401Unauthorized),
             (new NotFoundException("missing"), StatusCodes.Status404NotFound),
             (new ConflictException("conflict"), StatusCodes.Status409Conflict),
-            (new LockedException("locked"), StatusCodes.Status423Locked)
+            (new LockedException("locked"), StatusCodes.Status423Locked),
+            (new BadHttpRequestException("too big", StatusCodes.Status413PayloadTooLarge), StatusCodes.Status413PayloadTooLarge),
+            (new BadHttpRequestException("bad"), StatusCodes.Status400BadRequest)
         };
 
         var handler = new GlobalExceptionHandler(

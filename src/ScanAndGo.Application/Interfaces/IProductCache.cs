@@ -4,22 +4,22 @@ namespace ScanAndGo.Application.Interfaces;
 
 public interface IProductCache
 {
-    ProductDto? GetByBarcode(string barcode);
-    void SetByBarcode(string barcode, ProductDto product);
-    void RemoveByBarcode(string barcode);
+    ProductDto? GetByBarcode(Guid storeId, string barcode);
+    void SetByBarcode(Guid storeId, string barcode, ProductDto product);
+    void RemoveByBarcode(Guid storeId, string barcode);
 
-    Task<ProductDto?> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
-        => Task.FromResult(GetByBarcode(barcode));
+    Task<ProductDto?> GetByBarcodeAsync(Guid storeId, string barcode, CancellationToken cancellationToken = default)
+        => Task.FromResult(GetByBarcode(storeId, barcode));
 
-    Task SetByBarcodeAsync(string barcode, ProductDto product, CancellationToken cancellationToken = default)
+    Task SetByBarcodeAsync(Guid storeId, string barcode, ProductDto product, CancellationToken cancellationToken = default)
     {
-        SetByBarcode(barcode, product);
+        SetByBarcode(storeId, barcode, product);
         return Task.CompletedTask;
     }
 
-    Task RemoveByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    Task RemoveByBarcodeAsync(Guid storeId, string barcode, CancellationToken cancellationToken = default)
     {
-        RemoveByBarcode(barcode);
+        RemoveByBarcode(storeId, barcode);
         return Task.CompletedTask;
     }
 }

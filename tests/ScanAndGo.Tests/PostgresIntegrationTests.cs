@@ -1,11 +1,14 @@
+using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using ScanAndGo.Application.DTOs;
 using ScanAndGo.Application.Exceptions;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Application.Security;
 using ScanAndGo.Domain.Constants;
 using ScanAndGo.Domain.Entities;
+using ScanAndGo.Infrastructure.BackgroundJobs;
 using ScanAndGo.Infrastructure.Caching;
 using ScanAndGo.Infrastructure.Data;
 using ScanAndGo.Infrastructure.Repositories;
@@ -183,5 +186,73 @@ public sealed class PostgresIntegrationTests
             command.Parameters.AddWithValue("id", userId);
             Assert.Equal(0L, await command.ExecuteScalarAsync());
         }
+    }
+
+    [Fact]
+    public async Task StoreBarcodesStaffRoleMismatchRedeliveryAndRetention_WorkAgainstPostgres()
+    {
+        var connStr = GetConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = connStr })
+            .Build();
+        await using var factory = new DbConnectionFactory(config);
+        await new DatabaseMigration(factory, NullLogger<DatabaseMigration>.Instance).RunAsync("up");
+        await using var connection = await factory.OpenConnectionAsync();
+        var userRepo = new UserRepository(factory);
+        var refreshRepo = new RefreshTokenRepository(factory);
+        var productRepo = new ProductRepository(factory);
+        var cache = new MemoryProductCache(new Microsoft.Extensions.Caching.Memory.MemoryCache(
+            new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var orderRepo = new OrderRepository(factory, cache, NullLogger<OrderRepository>.Instance);
+        var id = Guid.NewGuid().ToString("N");
+
+        // The same barcode can exist in two stores, but not twice in one store.
+        var otherStore = await connection.QuerySingleAsync<Guid>(
+            "INSERT INTO Stores (Code, Name) VALUES (@Code, 'Second') RETURNING Id;", new { Code = id });
+        Product Item(Guid store, decimal price) => new() { StoreId = store, Barcode = id, Name = id, Category = "General", Price = price, StockQuantity = 5, IsActive = true };
+        var productId = await productRepo.CreateAsync(Item(DefaultStore.Id, 10m));
+        await productRepo.CreateAsync(Item(otherStore, 20m));
+        await Assert.ThrowsAsync<ConflictException>(() => productRepo.CreateAsync(Item(otherStore, 30m)));
+        Assert.Equal(10m, (await productRepo.GetByBarcodeAsync(DefaultStore.Id, id))!.Price);
+        Assert.Equal(20m, (await productRepo.GetByBarcodeAsync(otherStore, id))!.Price);
+
+        // Changing a role revokes existing sessions.
+        var userId = (await userRepo.TryCreateAsync(new User { Email = $"staff_{id}@example.com", PasswordHash = "x" }))!.Value;
+        var token = new RefreshToken { UserId = userId, TokenHash = $"live{id}", FamilyId = Guid.NewGuid(), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) };
+        Assert.True(await refreshRepo.TryCreateAsync(token, 1));
+        Assert.Equal(2, await userRepo.SetRoleAsync(userId, Roles.Staff, DateTimeOffset.UtcNow));
+        Assert.Equal(Roles.Staff, (await userRepo.GetByIdAsync(userId))!.Role);
+        Assert.True((await refreshRepo.RotateAsync($"live{id}", $"next{id}", token.ExpiresAt, DateTimeOffset.UtcNow)).ReuseDetected);
+
+        // A redelivered amount mismatch is reported again, and the same event succeeds once the amount is right.
+        var order = (await orderRepo.ExecuteCheckoutAsync(
+            userId, DefaultStore.Id, [new OrderLineItem(productId, 1)], 0m, OrderStatuses.Pending, null, DateTimeOffset.UtcNow)).Order;
+        await orderRepo.AssignOrGetPaymentReferenceAsync(order.Id, userId, false, $"pay_{id}", "razorpay", $"rzp_{id}", "USD");
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.True((await orderRepo.CompleteOrderPaymentAsync($"pay_{id}", 1m, DateTimeOffset.UtcNow, $"evt_{id}")).AmountMismatch);
+        }
+        Assert.Equal(OrderStatuses.Completed, (await orderRepo.CompleteOrderPaymentAsync($"pay_{id}", 10m, DateTimeOffset.UtcNow, $"evt_{id}")).OrderStatus);
+
+        // Retention removes only rows past their cutoff.
+        await connection.ExecuteAsync("""
+            INSERT INTO RefreshTokens (UserId, TokenHash, FamilyId, ExpiresAt) VALUES (@U, 'dead' || @I, gen_random_uuid(), NOW() - INTERVAL '8 days');
+            INSERT INTO PasswordResetTokens (UserId, TokenHash, ExpiresAt) VALUES (@U, 'dead' || @I, NOW() - INTERVAL '8 days'), (@U, 'live' || @I, NOW());
+            INSERT INTO PaymentWebhookEvents (EventId, Provider, EventType, ProcessedAt) VALUES ('dead' || @I, 'x', 'x', NOW() - INTERVAL '91 days');
+            """, new { U = userId, I = id });
+        var retention = new DataRetentionService(
+            factory, Options.Create(new DataRetentionOptions { BatchSize = 1 }), NullLogger<DataRetentionService>.Instance);
+        Assert.True(await retention.SweepOnceAsync() >= 3);
+        var remaining = await connection.QueryAsync<string>("""
+            SELECT TokenHash FROM RefreshTokens WHERE UserId = @U
+            UNION ALL SELECT TokenHash FROM PasswordResetTokens WHERE UserId = @U
+            UNION ALL SELECT EventId FROM PaymentWebhookEvents WHERE EventId IN ('dead' || @I, 'evt_' || @I);
+            """, new { U = userId, I = id });
+        Assert.Equal([$"evt_{id}", $"live{id}", $"live{id}"], remaining.Order(StringComparer.Ordinal));
     }
 }

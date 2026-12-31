@@ -82,6 +82,11 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<DataRetentionOptions>()
+            .Bind(configuration.GetSection(DataRetentionOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddSingleton<IPaymentSettings>(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<PaymentOptions>>().Value;
@@ -106,6 +111,7 @@ public static class DependencyInjection
         services.AddScoped<IPasswordResetTokenRepository, PasswordResetTokenRepository>();
 
         services.AddHostedService<ExpiredOrderCleanupService>();
+        services.AddHostedService<DataRetentionService>();
 
         services.AddTransient<DatabaseMigration>();
         services.AddTransient<DatabaseSeeder>();

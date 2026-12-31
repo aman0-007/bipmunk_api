@@ -91,7 +91,7 @@ public sealed class OrdersController : ControllerBase
     }
 
     [HttpPost("verify-exit")]
-    [Authorize(Roles = Roles.Admin)]
+    [Authorize(Roles = Roles.Admin + "," + Roles.Staff)]
     [ProducesResponseType<ExitVerificationResult>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]

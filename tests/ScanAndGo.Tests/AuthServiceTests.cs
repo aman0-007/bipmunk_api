@@ -10,7 +10,7 @@ namespace ScanAndGo.Tests;
 
 public sealed class AuthServiceTests
 {
-    private sealed class FakeUserRepository : IUserRepository
+    internal sealed class FakeUserRepository : IUserRepository
     {
         public List<User> Users { get; } = [];
         public bool ReturnConflictOnCreate { get; set; }
@@ -54,6 +54,14 @@ public sealed class AuthServiceTests
             RevokeAllSessionsCalls++;
             var u = Users.First(x => x.Id == userId);
             return Task.FromResult(++u.TokenVersion);
+        }
+
+        public Task<int?> SetRoleAsync(Guid userId, string role, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
+        {
+            var u = Users.First(x => x.Id == userId);
+            if (u.Role == Roles.Admin) return Task.FromResult<int?>(null);
+            u.Role = role;
+            return Task.FromResult<int?>(++u.TokenVersion);
         }
 
         public Task<int> UpdatePasswordAndRevokeSessionsAsync(Guid userId, string newPasswordHash, DateTimeOffset nowUtc, CancellationToken cancellationToken = default)
@@ -158,7 +166,7 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
-    public async Task LoginAsync_LockedAccount_ThrowsLockedException()
+    public async Task LoginAsync_LockedAccount_IsIndistinguishableFromUnknownAccount()
     {
         var (sut, users, _, _, hasher, _, _, _, _) = CreateSut();
         users.Users.Add(new User
@@ -169,7 +177,10 @@ public sealed class AuthServiceTests
             LockoutUntil = DateTimeOffset.UtcNow.AddMinutes(10)
         });
 
-        await Assert.ThrowsAsync<LockedException>(() => sut.LoginAsync(new LoginRequest { Email = "locked@example.com", Password = "StrongPassword123!" }));
+        var locked = await Assert.ThrowsAsync<UnauthorizedException>(() => sut.LoginAsync(new LoginRequest { Email = "locked@example.com", Password = "StrongPassword123!" }));
+        var unknown = await Assert.ThrowsAsync<UnauthorizedException>(() => sut.LoginAsync(new LoginRequest { Email = "missing@example.com", Password = "StrongPassword123!" }));
+        Assert.Equal(unknown.Message, locked.Message);
+        Assert.Equal(2, hasher.VerifyDummyCalls);
     }
 
     [Fact]

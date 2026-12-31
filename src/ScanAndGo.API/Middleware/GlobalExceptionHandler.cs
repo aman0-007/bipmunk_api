@@ -29,6 +29,9 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             NotFoundException ex => (StatusCodes.Status404NotFound, "Not Found", ex.Message),
             ConflictException ex => (StatusCodes.Status409Conflict, "Conflict", ex.Message),
             LockedException ex => (StatusCodes.Status423Locked, "Account Locked", ex.Message),
+            BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
+                => (StatusCodes.Status413PayloadTooLarge, "Payload Too Large", "Request body exceeds the maximum allowed size."),
+            BadHttpRequestException => (StatusCodes.Status400BadRequest, "Bad Request", "The request could not be read."),
             OperationCanceledException when httpContext.RequestAborted.IsCancellationRequested
                 => (499, "Request Cancelled", "The request was cancelled by the client."),
             _ => (

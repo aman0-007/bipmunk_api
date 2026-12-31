@@ -169,6 +169,48 @@ public sealed class UserRepository : IUserRepository
         }
     }
 
+    public async Task<int?> SetRoleAsync(
+        Guid userId,
+        string role,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            var newVersion = await connection.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
+                """
+                UPDATE Users
+                SET Role = @Role, TokenVersion = TokenVersion + 1
+                WHERE Id = @Id
+                  AND Role <> 'Admin'
+                RETURNING TokenVersion;
+                """,
+                new { Id = userId, Role = role },
+                transaction,
+                cancellationToken: cancellationToken));
+
+            if (newVersion is not null)
+            {
+                await connection.ExecuteAsync(new CommandDefinition(
+                    "UPDATE RefreshTokens SET RevokedAt = @Now WHERE UserId = @Id AND RevokedAt IS NULL;",
+                    new { Id = userId, Now = nowUtc.ToUniversalTime() },
+                    transaction,
+                    cancellationToken: cancellationToken));
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return newVersion;
+        }
+        catch
+        {
+            await SafeRollbackAsync(transaction);
+            throw;
+        }
+    }
+
     public async Task<int> UpdatePasswordAndRevokeSessionsAsync(
         Guid userId,
         string newPasswordHash,

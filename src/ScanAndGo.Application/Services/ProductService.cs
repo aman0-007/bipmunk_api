@@ -70,21 +70,24 @@ public sealed class ProductService : IProductService
 
     public async Task<ProductDto> GetByBarcodeAsync(
         string barcode,
+        Guid? storeId = null,
         bool includeInactive = false,
         CancellationToken cancellationToken = default)
     {
         var normalizedBarcode = NormalizeAndValidateBarcode(barcode);
+        var resolvedStoreId = ResolveStoreId(storeId);
 
         if (!includeInactive)
         {
-            var cached = await _productCache.GetByBarcodeAsync(normalizedBarcode, cancellationToken);
+            var cached = await _productCache.GetByBarcodeAsync(resolvedStoreId, normalizedBarcode, cancellationToken);
             if (cached is not null)
             {
                 return cached;
             }
         }
 
-        var product = await _productRepository.GetByBarcodeAsync(normalizedBarcode, includeInactive, cancellationToken);
+        var product = await _productRepository.GetByBarcodeAsync(
+            resolvedStoreId, normalizedBarcode, includeInactive, cancellationToken);
         if (product is null)
         {
             throw new NotFoundException("Product was not found.");
@@ -93,7 +96,7 @@ public sealed class ProductService : IProductService
         var dto = MapToDto(product);
         if (product.IsActive)
         {
-            await _productCache.SetByBarcodeAsync(normalizedBarcode, dto, cancellationToken);
+            await _productCache.SetByBarcodeAsync(resolvedStoreId, normalizedBarcode, dto, cancellationToken);
         }
 
         return dto;
@@ -123,7 +126,7 @@ public sealed class ProductService : IProductService
         var now = DateTimeOffset.UtcNow;
         var product = new Product
         {
-            StoreId = request.StoreId is null || request.StoreId == Guid.Empty ? DefaultStore.Id : request.StoreId.Value,
+            StoreId = ResolveStoreId(request.StoreId),
             Barcode = barcode,
             Name = name,
             Category = category,
@@ -135,7 +138,7 @@ public sealed class ProductService : IProductService
         };
 
         product.Id = await _productRepository.CreateAsync(product, cancellationToken);
-        await _productCache.RemoveByBarcodeAsync(barcode, cancellationToken);
+        await _productCache.RemoveByBarcodeAsync(product.StoreId, barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -184,7 +187,7 @@ public sealed class ProductService : IProductService
             throw new NotFoundException("Product was not found.");
         }
 
-        await _productCache.RemoveByBarcodeAsync(updated.Barcode, cancellationToken);
+        await _productCache.RemoveByBarcodeAsync(updated.StoreId, updated.Barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -214,7 +217,7 @@ public sealed class ProductService : IProductService
             throw new NotFoundException("Product was not found.");
         }
 
-        await _productCache.RemoveByBarcodeAsync(deleted.Barcode, cancellationToken);
+        await _productCache.RemoveByBarcodeAsync(deleted.StoreId, deleted.Barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -265,7 +268,7 @@ public sealed class ProductService : IProductService
             throw new ConflictException("Stock adjustment would result in negative inventory.");
         }
 
-        await _productCache.RemoveByBarcodeAsync(updated.Barcode, cancellationToken);
+        await _productCache.RemoveByBarcodeAsync(updated.StoreId, updated.Barcode, cancellationToken);
 
         await _auditLogRepository.AppendAsync(new AuditLogEntry(
             actorUserId,
@@ -281,6 +284,9 @@ public sealed class ProductService : IProductService
 
         return MapToDto(updated);
     }
+
+    private static Guid ResolveStoreId(Guid? storeId)
+        => storeId is null || storeId == Guid.Empty ? DefaultStore.Id : storeId.Value;
 
     private static string NormalizeAndValidateBarcode(string? barcode)
     {

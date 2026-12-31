@@ -7,9 +7,11 @@ namespace ScanAndGo.Infrastructure.Caching;
 
 public sealed class MemorySessionRevocationStore : ISessionRevocationStore
 {
+    // This cache is private to one instance, so a short lifetime bounds how long a session revoked
+    // on another instance stays usable here.
     private static readonly MemoryCacheEntryOptions Options = new()
     {
-        AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24)
+        AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30)
     };
 
     private readonly IMemoryCache _cache;

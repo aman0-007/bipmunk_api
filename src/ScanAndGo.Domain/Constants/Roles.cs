@@ -3,5 +3,6 @@ namespace ScanAndGo.Domain.Constants;
 public static class Roles
 {
     public const string Admin = "Admin";
+    public const string Staff = "Staff";
     public const string Shopper = "Shopper";
 }

@@ -19,7 +19,7 @@ public sealed class ProductServiceTests
         public Task<Product?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
             => Task.FromResult(Product?.Id == id ? Product : null);
 
-        public Task<Product?> GetByBarcodeAsync(string barcode, bool includeInactive = false, CancellationToken cancellationToken = default)
+        public Task<Product?> GetByBarcodeAsync(Guid storeId, string barcode, bool includeInactive = false, CancellationToken cancellationToken = default)
         {
             GetByBarcodeCalls++;
             return Task.FromResult(Product?.Barcode == barcode ? Product : null);
@@ -59,9 +59,9 @@ public sealed class ProductServiceTests
         private readonly Dictionary<string, ProductDto> _store = [];
         public int RemovedCount { get; private set; }
 
-        public ProductDto? GetByBarcode(string barcode) => _store.TryGetValue(barcode, out var value) ? value : null;
-        public void SetByBarcode(string barcode, ProductDto product) => _store[barcode] = product;
-        public void RemoveByBarcode(string barcode)
+        public ProductDto? GetByBarcode(Guid storeId, string barcode) => _store.TryGetValue(barcode, out var value) ? value : null;
+        public void SetByBarcode(Guid storeId, string barcode, ProductDto product) => _store[barcode] = product;
+        public void RemoveByBarcode(Guid storeId, string barcode)
         {
             RemovedCount++;
             _store.Remove(barcode);
