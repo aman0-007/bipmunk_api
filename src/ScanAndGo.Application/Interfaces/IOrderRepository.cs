@@ -107,6 +107,11 @@ public interface IOrderRepository
         string claimReference,
         CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+    /// <summary>The order's short number, for a pass sent by sound.</summary>
+    Task<long?> GetPassNumberAsync(Guid orderId, CancellationToken cancellationToken = default);
+
+    Task<(Guid OrderId, Guid UserId)?> FindByPassNumberAsync(long passNumber, CancellationToken cancellationToken = default);
+
     Task<ExitTransitionResult> MarkOrderExitedAsync(
         Guid orderId,
         Guid userId,

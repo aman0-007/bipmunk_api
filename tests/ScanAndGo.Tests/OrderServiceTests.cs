@@ -45,6 +45,8 @@ public sealed class OrderServiceTests
         public Task<PaymentTransitionResult> CancelOrderPaymentWithRestockAsync(string paymentReference, string? webhookEventId = null, string? provider = null, string? eventType = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<PaymentTransitionResult> CancelOrderByIdWithRestockAsync(Guid orderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<PaymentTransitionResult> MarkOrderRefundedAsync(Guid orderId, string refundReference, bool restock, DateTimeOffset refundedAtUtc, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long?> GetPassNumberAsync(Guid orderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(Guid OrderId, Guid UserId)?> FindByPassNumberAsync(long passNumber, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ExitTransitionResult> MarkOrderExitedAsync(Guid orderId, Guid userId, DateTimeOffset exitedAtUtc, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<AbandonedOrderExpiryResult> ExpireAbandonedOrdersAsync(DateTimeOffset olderThanUtc, int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }

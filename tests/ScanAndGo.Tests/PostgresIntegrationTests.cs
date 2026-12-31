@@ -113,6 +113,10 @@ public sealed class PostgresIntegrationTests
         Assert.True(paid2.AlreadyProcessed);
 
         // Single-use exit pass
+        var passNumber = await orderRepo.GetPassNumberAsync(checkout.Order.Id);
+        Assert.NotNull(passNumber);
+        Assert.Equal((checkout.Order.Id, userId.Value), await orderRepo.FindByPassNumberAsync(passNumber.Value));
+        Assert.Null(await orderRepo.FindByPassNumberAsync(long.MaxValue));
         var exit1 = await orderRepo.MarkOrderExitedAsync(checkout.Order.Id, userId.Value, DateTimeOffset.UtcNow);
         Assert.False(exit1.AlreadyExited);
         var exit2 = await orderRepo.MarkOrderExitedAsync(checkout.Order.Id, userId.Value, DateTimeOffset.UtcNow);

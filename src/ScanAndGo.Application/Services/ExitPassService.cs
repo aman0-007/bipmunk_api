@@ -11,6 +11,7 @@ public sealed class ExitPassService : IExitPassService
 {
     private readonly IOrderRepository _orderRepository;
     private readonly IExitPassTokenService _tokenService;
+    private readonly ISoundPassKeyService _soundPassKeyService;
     private readonly IAuditLogRepository _auditLogRepository;
     private readonly ICorrelationIdAccessor _correlationIdAccessor;
     private readonly IAppMetrics _metrics;
@@ -19,6 +20,7 @@ public sealed class ExitPassService : IExitPassService
     public ExitPassService(
         IOrderRepository orderRepository,
         IExitPassTokenService tokenService,
+        ISoundPassKeyService soundPassKeyService,
         IAuditLogRepository auditLogRepository,
         ICorrelationIdAccessor correlationIdAccessor,
         IAppMetrics metrics,
@@ -26,6 +28,7 @@ public sealed class ExitPassService : IExitPassService
     {
         _orderRepository = orderRepository;
         _tokenService = tokenService;
+        _soundPassKeyService = soundPassKeyService;
         _auditLogRepository = auditLogRepository;
         _correlationIdAccessor = correlationIdAccessor;
         _metrics = metrics;
@@ -65,7 +68,33 @@ public sealed class ExitPassService : IExitPassService
         }
 
         var (token, expiresAt) = _tokenService.CreateToken(order.Id, order.UserId);
-        return new ExitPassDto(order.Id, token, expiresAt);
+        var passNumber = await _orderRepository.GetPassNumberAsync(order.Id, cancellationToken);
+        var soundTicket = passNumber is { } number ? _soundPassKeyService.CreateTicket(number) : null;
+        return new ExitPassDto(order.Id, token, expiresAt, soundTicket);
+    }
+
+    public IReadOnlyList<SoundDoorKeyDto> GetSoundDoorKeys() => _soundPassKeyService.GetDoorKeys();
+
+    // The phone at the door has checked the signature and the time of the sound. This decides whether the order may
+    // leave, so a pass works once, however many doors there are and whichever way it is shown.
+    public async Task<ExitVerificationResult> VerifyAndConsumeSoundPassAsync(
+        VerifySoundExitRequest? request,
+        Guid staffUserId,
+        CancellationToken cancellationToken = default)
+    {
+        if (staffUserId == Guid.Empty)
+        {
+            throw new UnauthorizedException("A valid authenticated user is required.");
+        }
+
+        if (request is null || request.PassNumber <= 0)
+        {
+            throw new ValidationException("Pass number is required.");
+        }
+
+        var order = await _orderRepository.FindByPassNumberAsync(request.PassNumber, cancellationToken)
+            ?? throw new NotFoundException("Order was not found.");
+        return await ConsumeAsync(order.OrderId, order.UserId, staffUserId, "sound", cancellationToken);
     }
 
     public async Task<ExitVerificationResult> VerifyAndConsumeExitPassAsync(
@@ -95,6 +124,16 @@ public sealed class ExitPassService : IExitPassService
             throw new UnauthorizedException("Invalid or expired exit pass token.");
         }
 
+        return await ConsumeAsync(orderId, userId, staffUserId, "code", cancellationToken);
+    }
+
+    private async Task<ExitVerificationResult> ConsumeAsync(
+        Guid orderId,
+        Guid userId,
+        Guid staffUserId,
+        string method,
+        CancellationToken cancellationToken)
+    {
         var now = DateTimeOffset.UtcNow;
         var transition = await _orderRepository.MarkOrderExitedAsync(orderId, userId, now, cancellationToken);
         if (!transition.Found)
@@ -118,7 +157,7 @@ public sealed class ExitPassService : IExitPassService
             "order.exit_verified",
             "Order",
             orderId.ToString(),
-            new { OrderOwnerId = userId, ExitedAt = transition.ExitedAt },
+            new { OrderOwnerId = userId, ExitedAt = transition.ExitedAt, Method = method },
             _correlationIdAccessor.CurrentCorrelationId), cancellationToken);
 
         return new ExitVerificationResult(

@@ -1,0 +1,1 @@
+ALTER TABLE Orders DROP COLUMN IF EXISTS PassNumber;

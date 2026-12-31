@@ -58,6 +58,8 @@ public sealed class PaymentServiceTests
             return Task.FromResult(NextTransition ?? new PaymentTransitionResult(true, false, false, orderId, OrderStatuses.Refunded));
         }
 
+        public Task<long?> GetPassNumberAsync(Guid orderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(Guid OrderId, Guid UserId)?> FindByPassNumberAsync(long passNumber, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ExitTransitionResult> MarkOrderExitedAsync(Guid orderId, Guid userId, DateTimeOffset exitedAtUtc, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<AbandonedOrderExpiryResult> ExpireAbandonedOrdersAsync(DateTimeOffset olderThanUtc, int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }

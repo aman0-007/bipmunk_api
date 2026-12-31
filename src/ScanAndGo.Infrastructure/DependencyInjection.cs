@@ -109,6 +109,7 @@ public static class DependencyInjection
         services.AddSingleton<IPaymentGatewayClient, DummyPaymentGatewayClient>();
         services.AddSingleton<IPaymentWebhookVerifier, HmacPaymentWebhookVerifier>();
         services.AddSingleton<IExitPassTokenService, HmacExitPassTokenService>();
+        services.AddSingleton<ISoundPassKeyService, NoctuleSoundPassKeyService>();
         services.AddSingleton<IPricingPolicy, ConfiguredPricingPolicy>();
         if (string.IsNullOrWhiteSpace(configuration[$"{EmailOptions.SectionName}:{nameof(EmailOptions.Host)}"]))
         {

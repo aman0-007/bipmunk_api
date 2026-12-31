@@ -77,6 +77,7 @@ public sealed class OrdersController : ControllerBase
     }
 
     [HttpPost("{id:guid}/exit-pass")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<ExitPassDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -106,6 +107,31 @@ public sealed class OrdersController : ControllerBase
     {
         var staffUserId = GetUserIdFromToken();
         var result = await _exitPassService.VerifyAndConsumeExitPassAsync(request, staffUserId, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpGet("sound-door-keys")]
+    [Authorize(Roles = Roles.Admin + "," + Roles.Staff)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<IReadOnlyList<SoundDoorKeyDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public ActionResult<IReadOnlyList<SoundDoorKeyDto>> GetSoundDoorKeys() => Ok(_exitPassService.GetSoundDoorKeys());
+
+    [HttpPost("verify-exit/sound")]
+    [Authorize(Roles = Roles.Admin + "," + Roles.Staff)]
+    [ProducesResponseType<ExitVerificationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ExitVerificationResult>> VerifySoundPass(
+        [FromBody] VerifySoundExitRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var staffUserId = GetUserIdFromToken();
+        var result = await _exitPassService.VerifyAndConsumeSoundPassAsync(request, staffUserId, cancellationToken);
         return Ok(result);
     }
 

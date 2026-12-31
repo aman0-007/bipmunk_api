@@ -9,7 +9,7 @@ Clean Architecture backend API (.NET 10, Dapper, PostgreSQL, Redis) for the Scan
 - **Roles**: `Shopper` (the only role that can place orders), `Staff` (may verify exit passes) and `Admin`. An admin promotes a registered user with `PUT /api/v1/admin/users/role`.
 - **Data Retention**: `DataRetentionService` deletes long-expired tokens and old webhook event IDs hourly (`DataRetention` settings). Orders and audit logs are kept.
 - **Abandoned-Order Expiry**: Background worker (`ExpiredOrderCleanupService`) using `FOR UPDATE SKIP LOCKED` to cancel unpaid `Pending` orders and restore stock safely across replicas.
-- **Scan & Go Ops**: Single-use signed Exit QR passes, product search/category/store filtering, soft delete, multi-store `Stores` schema with per-store barcodes, immutable `AuditLogs`, GDPR account anonymization (`DELETE /api/v1/users/me`).
+- **Scan & Go Ops**: Single-use signed exit passes, shown as a QR code or sent by sound with [Noctule](https://github.com/aman0-007/noctule) (daily keys derived from `EXIT_PASS_SECRET`), product search/category/store filtering, soft delete, multi-store `Stores` schema with per-store barcodes, immutable `AuditLogs`, GDPR account anonymization (`DELETE /api/v1/users/me`).
 - **Scale & Observability**: **Redis-backed atomic Lua rate limiting**, distributed caching & session revocation (graceful in-memory fallback), `X-Correlation-ID`, JSON structured logging, OpenTelemetry tracing/metrics (OTLP), Swagger/OpenAPI `10.3.1` (Development only), and GitHub Actions CI.
 - **TLS & Secret Manager**: Optional Caddy automatic HTTPS (`--profile tls`), `/run/secrets` key-per-file secret loading (Docker/Kubernetes/Vault CSI compatible), and `scripts/generate-secrets.sh`.
 
@@ -17,7 +17,7 @@ Clean Architecture backend API (.NET 10, Dapper, PostgreSQL, Redis) for the Scan
 
 ```bash
 cp .env.example .env                # fill in secrets (or run ./scripts/generate-secrets.sh for /run/secrets)
-docker compose up -d --build        # Postgres + migrations (db001–db006) + API
+docker compose up -d --build        # Postgres + migrations (db001–db007) + API
 docker compose --profile seed run --rm seeder
 ```
 

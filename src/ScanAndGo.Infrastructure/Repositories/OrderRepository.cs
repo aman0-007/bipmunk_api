@@ -691,6 +691,26 @@ public sealed class OrderRepository : IOrderRepository
         }
     }
 
+    public async Task<long?> GetPassNumberAsync(Guid orderId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
+            "SELECT PassNumber FROM Orders WHERE Id = @OrderId;",
+            new { OrderId = orderId },
+            cancellationToken: cancellationToken));
+    }
+
+    public async Task<(Guid OrderId, Guid UserId)?> FindByPassNumberAsync(
+        long passNumber,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<(Guid OrderId, Guid UserId)?>(new CommandDefinition(
+            "SELECT Id, UserId FROM Orders WHERE PassNumber = @PassNumber;",
+            new { PassNumber = passNumber },
+            cancellationToken: cancellationToken));
+    }
+
     public async Task<ExitTransitionResult> MarkOrderExitedAsync(
         Guid orderId,
         Guid userId,
