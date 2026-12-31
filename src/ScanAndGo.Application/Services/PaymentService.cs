@@ -12,7 +12,7 @@ namespace ScanAndGo.Application.Services;
 
 public sealed class PaymentService : IPaymentService
 {
-    private const string DefaultCurrency = "USD";
+    private const string DefaultCurrency = "INR";
     private const string EventSucceeded = "payment.succeeded";
     private const string EventFailed = "payment.failed";
     private const string EventCancelled = "payment.cancelled";

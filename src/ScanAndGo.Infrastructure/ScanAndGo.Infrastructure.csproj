@@ -10,6 +10,7 @@
     <Content Include="Data\Scripts\**\*.sql">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="Data\Seed\products.csv" LogicalName="products.csv" />
   </ItemGroup>
 
   <ItemGroup>

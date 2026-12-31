@@ -1,0 +1,230 @@
+barcode,category,price,stock,name
+8901725121747,Atta and flour,62,80,Aashirvaad Superior MP Atta 1 kg
+8901725121228,Atta and flour,345,40,Aashirvaad Select Atta 5 kg
+8901725019730,Atta and flour,95,35,Aashirvaad Organic Whole Wheat Atta 1 kg
+8906008811117,Atta and flour,32,60,Fortune Maida 500 g
+8906008811223,Atta and flour,38,60,Fortune Rawa Suji 500 g
+8906007285025,Atta and flour,120,50,Fortune Besan 1 kg
+8906008812817,Atta and flour,48,55,Fortune Thick Poha 500 g
+8901725118808,Atta and flour,42,40,Aashirvaad Roasted Vermicelli
+8901042970035,Atta and flour,98,30,MTR Seviyan Vermicelli 850 g
+8904043926223,Dal and pulses,115,60,Tata Sampann Toor Dal 500 g
+8904043926322,Dal and pulses,85,60,Tata Sampann Moong Dal 500 g
+8904043926315,Dal and pulses,165,40,Tata Sampann Moong Dal 1 kg
+8904043926308,Dal and pulses,68,50,Tata Sampann Kala Chana 500 g
+8901088072236,Dal and pulses,50,45,Saffola Soya Chunks 200 g
+8906007280242,Oil and ghee,165,70,Fortune Sunflower Oil 1 L
+8906007280693,Oil and ghee,170,45,Fortune Rice Bran Oil 1 L
+8906007280426,Oil and ghee,195,40,Fortune Groundnut Oil 1 L
+8906008811902,Oil and ghee,185,30,Fortune Pro Immunity Oil 1 L
+8906007280655,Oil and ghee,790,15,Fortune Cottonseed Oil 5 L
+8901088017381,Oil and ghee,190,55,Saffola Gold Oil 1 L
+8901088155458,Oil and ghee,560,20,Saffola Gold Oil 3 L
+8901088034593,Oil and ghee,160,40,Saffola Active Oil 1 L
+8901648019725,Oil and ghee,150,35,Mother Dairy Ghee 200 ml
+8901725100339,Oil and ghee,155,35,Aashirvaad Svasti Cow Ghee 200 ml
+8904043901015,Salt and masala,28,150,Tata Salt 1 kg
+8901725123123,Salt and masala,26,90,Aashirvaad Iodised Salt 1 kg
+8901725110611,Salt and masala,24,60,Aashirvaad Crystal Salt 1 kg
+8901786120505,Salt and masala,45,70,Everest Kitchen King Masala 50 g
+8901786151004,Salt and masala,85,50,Everest Meat Masala 100 g
+8901786240500,Salt and masala,55,50,Everest Jeera Powder 50 g
+8901786270507,Salt and masala,45,45,Everest Amchur Powder 50 g
+8901786390151,Salt and masala,10,120,Everest Hot and Red Chilli Powder 15 g
+8901786530502,Salt and masala,50,40,Everest Shahi Paneer Masala 50 g
+8901786040506,Salt and masala,35,40,Everest Jaljira Powder 50 g
+8902167000065,Salt and masala,80,55,MDH Chunky Chat Masala 100 g
+8901192202116,Salt and masala,70,45,Catch Sambhar Masala 100 g
+8901042954721,Salt and masala,75,45,MTR Sambar Powder 100 g
+8901042971162,Salt and masala,80,25,MTR Kandi Podi 100 g
+8901725112912,Salt and masala,68,35,Aashirvaad Sambar Masala 100 g
+8901052005062,Tea and coffee,150,50,Tata Tea Agni
+8901030877124,Tea and coffee,145,60,Brooke Bond Red Label Tea
+8901030807602,Tea and coffee,390,30,Brooke Bond Taj Mahal Tea 500 g
+8901030918810,Tea and coffee,340,25,Brooke Bond Taaza Tea 1 kg
+8901030404603,Tea and coffee,120,30,Brooke Bond Super Dust Tea 250 g
+8906008630138,Tea and coffee,290,20,Sapat Sahyadri Elaichi Tea 500 g
+89009758,Tea and coffee,85,60,Nescafé Classic Coffee 24 g
+8909106013919,Tea and coffee,10,150,Bru Instant Coffee 6 g
+8901030818660,Health drinks,285,35,Boost 500 g
+8901030824227,Health drinks,10,120,Boost 17 g
+7622202237416,Health drinks,10,120,Cadbury Bournvita 13.4 g
+8901207028304,Health drinks,140,30,Dabur Glucose 1 kg
+8901262010016,Dairy,60,80,Amul Butter 100 g
+8901262010320,Dairy,120,60,Amul Butter 200 g
+8901262020039,Dairy,145,50,Amul Cheese 200 g
+8901262180115,Dairy,95,40,Amul Malai Paneer 200 g
+8901262260121,Dairy,28,100,Amul Taaza Milk 500 ml
+8901262150088,Dairy,16,80,Amul Milk 200 ml
+8901262200196,Dairy,15,90,Amul Masti Buttermilk 200 ml
+8901262202220,Dairy,35,60,Amul Dahi
+8901648010913,Dairy,35,50,Mother Dairy Dahi
+8906001022626,Dairy,55,30,Gowardhan Star Dahi 500 g
+8901719134845,Biscuits,5,300,Parle-G 45 g
+8901719134852,Biscuits,10,300,Parle-G 90 g
+8901719135248,Biscuits,10,150,Parle Krackjack 56.7 g
+8901719135118,Biscuits,10,150,Parle Monaco
+8901719117183,Biscuits,30,90,Parle Hide and Seek 100 g
+8901063092617,Biscuits,10,160,Britannia Good Day Butter 68 g
+8901063139329,Biscuits,10,160,Britannia Bourbon 50 g
+8901063162532,Biscuits,5,160,Britannia Marie Gold 33 g
+8901063162648,Biscuits,35,80,Britannia Marie Gold
+8901063016873,Biscuits,10,120,Britannia 50-50 62.8 g
+8901063367173,Biscuits,30,70,Britannia 50-50 Maska Chaska
+8901063019188,Biscuits,20,90,Britannia Little Hearts
+8901063142015,Biscuits,25,70,Britannia NutriChoice Digestive 100 g
+8901063142244,Biscuits,35,40,Britannia NutriChoice Zero 100 g
+8901063155534,Biscuits,10,100,Britannia Tiger Krunch 60 g
+8901063163331,Biscuits,5,140,Britannia Tiger Glucose
+7622202225512,Biscuits,10,180,Oreo Original 41.75 g
+8901725015275,Biscuits,40,90,Sunfeast Dark Fantasy Choco Fills 69 g
+8901725016296,Biscuits,30,60,Sunfeast Dark Fantasy Bourbon 108 g
+8906009079165,Biscuits,30,50,Unibic Choco Chip Cookies 100 g
+8906009070834,Biscuits,150,25,Unibic Cashew Badam Cookies 450 g
+8906032019671,Biscuits,10,60,Patanjali Nariyal Biscuits 75 g
+8901123001214,Biscuits,10,80,Lotte Choco Pie 23 g
+8901491101837,Chips and namkeen,20,150,Lay's Classic Salted 50 g
+8901491101844,Chips and namkeen,20,150,Lay's Potato Chips 50 g
+8901491503020,Chips and namkeen,10,200,Lay's India's Magic Masala 26.5 g
+8901491503037,Chips and namkeen,10,200,Lay's Cream and Onion 24 g
+8901491504782,Chips and namkeen,20,90,Lay's West Indies Hot and Sweet Chilli 58 g
+8901491361026,Chips and namkeen,10,180,Kurkure Masala Munch 41.5 g
+8901491100519,Chips and namkeen,20,130,Kurkure 78 g
+8901491366052,Chips and namkeen,20,80,Kurkure Puffcorn 58 g
+8901491435109,Chips and namkeen,20,80,Uncle Chipps Spicy Treat 52 g
+8904004400731,Chips and namkeen,55,70,Haldiram's Aloo Bhujia 200 g
+8904004402216,Chips and namkeen,50,50,Haldiram's Phulhari
+8904004407617,Chips and namkeen,20,70,Haldiram's Taka Tak
+8906010500368,Chips and namkeen,10,90,Balaji Tikha Mitha Mix 30 g
+8906010501570,Chips and namkeen,10,90,Balaji Crunchex 32 g
+8906010500764,Chips and namkeen,10,90,Balaji Chataka Pataka 25 g
+8906004560767,Chips and namkeen,10,80,Yellow Diamond Chulbule Tangy Tomato
+8906010450021,Chips and namkeen,60,30,Budhani Bros Potato Wafers
+8901058022193,Noodles and breakfast,15,250,Maggi Masala Noodles 70 g
+8901058023800,Noodles and breakfast,112,60,Maggi Masala Noodles 560 g
+8901725005856,Noodles and breakfast,15,120,Sunfeast YiPPee Magic Masala
+8901595851218,Noodles and breakfast,35,50,Ching's Secret Veg Hakka Noodles 140 g
+8901088050562,Noodles and breakfast,99,50,Saffola Oats 400 g
+8901088055772,Noodles and breakfast,199,30,Saffola Oats 1 kg
+8901088068734,Noodles and breakfast,17,100,Saffola Masala Oats Classic 38 g
+8901088068741,Noodles and breakfast,17,90,Saffola Masala Oats Peppy Tomato 38 g
+8901088068758,Noodles and breakfast,17,90,Saffola Masala Oats Veggie Twist 38 g
+8901491103794,Noodles and breakfast,95,40,Quaker Oats 400 g
+8904335604150,Noodles and breakfast,320,20,Yoga Bar Millet Muesli 500 g
+8901058018677,Spreads and sauces,110,45,Maggi Rich Tomato Ketchup
+8901030902932,Spreads and sauces,120,45,Kissan Fresh Tomato Ketchup 850 g
+8901030897542,Spreads and sauces,15,100,Kissan Fresh Tomato Ketchup 90 g
+8901030831690,Spreads and sauces,75,50,Kissan Mixed Fruit Jam 200 g
+8901030831706,Spreads and sauces,175,40,Kissan Mixed Fruit Jam 500 g
+8901030926471,Spreads and sauces,185,25,Kissan Mango Jam 490 g
+8901595862962,Spreads and sauces,85,40,Ching's Secret Schezwan Chutney 250 g
+8906002000494,Spreads and sauces,85,35,Dr. Oetker FunFoods Veg Mayonnaise 250 g
+8904327600924,Spreads and sauces,249,20,MyFitness Peanut Butter 510 g
+8904327600405,Spreads and sauces,259,20,MyFitness Chocolate Peanut Butter 510 g
+8901088894128,Spreads and sauces,175,30,Saffola Honey 350 g
+8901088069083,Spreads and sauces,420,15,Saffola Honey 1 kg
+8904109449239,Spreads and sauces,340,20,Patanjali Honey 1 kg
+7622202818332,Chocolate and sweets,10,250,Cadbury Dairy Milk 12 g
+7622202272639,Chocolate and sweets,20,200,Cadbury Dairy Milk 21 g
+7622202318078,Chocolate and sweets,10,200,Cadbury 5 Star 18 g
+7622202216695,Chocolate and sweets,5,200,Cadbury Gems 7.11 g
+7622202216916,Chocolate and sweets,10,120,Cadbury Chocobakes 17 g
+8901058005233,Chocolate and sweets,10,180,KitKat 11.9 g
+8901058903164,Chocolate and sweets,30,100,KitKat 38.5 g
+8901262070454,Chocolate and sweets,50,60,Amul Dark Chocolate 40 g
+8901207062865,Chocolate and sweets,60,60,Dabur Hajmola 120 tablets
+8901764012914,Cold drinks,20,150,Coca-Cola 250 ml
+8901764012273,Cold drinks,45,90,Coca-Cola 750 ml
+8901764061103,Cold drinks,40,80,Diet Coke 330 ml
+8901764042911,Cold drinks,20,150,Thums Up 250 ml
+8901764042904,Cold drinks,55,80,Thums Up 1 L
+8901764032912,Cold drinks,20,150,Sprite 250 ml
+8901764032905,Cold drinks,100,50,Sprite 2.25 L
+8901764092206,Cold drinks,40,100,Maaza 600 ml
+8901764362804,Cold drinks,20,90,Minute Maid Pulpy Orange 250 ml
+8902080104581,Cold drinks,20,120,Pepsi 400 ml
+8902080364589,Cold drinks,20,120,Mountain Dew 400 ml
+8902080002283,Cold drinks,20,120,7UP 400 ml
+8902080003075,Cold drinks,20,90,7UP Nimbooz 345 ml
+8902080000227,Cold drinks,20,150,Sting Energy 250 ml
+8902579000370,Cold drinks,10,180,Frooti Mango Drink 150 ml
+8902579001438,Cold drinks,10,100,Appy Fizz 125 ml
+8902579002299,Cold drinks,10,100,Smoodh Chocolate Milk 80 ml
+8901207053634,Cold drinks,165,25,Real Coconut Water 1 L
+8904272600291,Cold drinks,190,20,Storia Tender Coconut Water 1 L
+90162602,Cold drinks,125,60,Red Bull Energy Drink 250 ml
+8906017290040,Water and soda,20,250,Bisleri Water 1 L
+8906017290774,Water and soda,20,100,Bisleri Soda 750 ml
+8902579203016,Water and soda,20,120,Bailley Water 1 L
+8901764082405,Water and soda,20,150,Kinley Water 1 L
+8901764072277,Water and soda,20,100,Kinley Soda 750 ml
+8904109450327,Personal care,120,60,Patanjali Dant Kanti Toothpaste 200 g
+8901314765352,Personal care,68,80,Colgate Strong Teeth Toothpaste 100 g
+8901207027420,Personal care,160,40,Dabur Toothpaste 300 g
+8901571010844,Personal care,210,35,Sensodyne Repair and Protect 100 g
+8901030766947,Personal care,75,70,Pears Pure and Gentle Soap 100 g
+8901287100013,Personal care,45,80,Mysore Sandal Soap 75 g
+8901030838552,Personal care,165,40,Dove Soap 3 x 75 g
+8901396324584,Personal care,99,60,Dettol Liquid Handwash 200 ml
+8901399241024,Personal care,89,50,Santoor Gentle Hand Wash 200 ml
+8901396350200,Personal care,85,50,Dettol Antiseptic Liquid 125 ml
+8901088000451,Personal care,80,70,Parachute Coconut Oil
+8906014765961,Personal care,90,45,Bajaj Almond Drops Hair Oil 95 ml
+8901248240284,Personal care,320,20,Kesh King Shampoo 340 ml
+8901030869013,Personal care,140,35,Pond's Dreamflower Talc 100 g
+8904109400643,Personal care,90,40,Patanjali Aloe Vera Gel 150 ml
+8901138509231,Personal care,40,60,Himalaya Lip Balm 10 g
+8901138006143,Personal care,99,45,Himalaya Turmeric Face Wash
+8901571010790,Personal care,10,150,Eno Fruit Salt 5 g
+4987176191205,Personal care,99,60,Vicks VapoRub 25 ml
+8901012155080,Personal care,50,50,Johnson's Buds 75
+8909106026346,Home care,75,80,Surf Excel Easy Wash 500 g
+8901030898440,Home care,10,150,Surf Excel 75 g
+8901030997723,Home care,70,70,Wheel Detergent Powder
+8901030770876,Home care,110,40,Rin Liquid
+8901030535697,Home care,10,200,Vim Bar 155 g
+8901396152002,Home care,45,80,Harpic Power Plus 200 ml
+8901396173595,Home care,205,35,Harpic Toilet Cleaner 1 L
+8901396153108,Home care,99,45,Harpic Bathroom Cleaner 500 ml
+8901396144137,Home care,109,50,Lizol Floor Cleaner
+8901207042447,Home care,55,60,Odonil Air Freshener
+8901523111407,Home care,65,35,Sabena Dishwash Powder 900 g
+8901691000824,Home care,20,120,Eveready AAA Battery
+8901860630241,Stationery,10,100,Fevicol 20 g
+8902519001993,Stationery,45,120,Classmate Exercise Book 140 pages
+8902442223295,Stationery,50,100,Navneet Long Book
+2000000000015,Fruit and vegetables,35,120,Onions 1 kg
+2000000000022,Fruit and vegetables,30,120,Potatoes 1 kg
+2000000000039,Fruit and vegetables,40,90,Tomatoes 1 kg
+2000000000046,Fruit and vegetables,30,60,Ginger 250 g
+2000000000053,Fruit and vegetables,60,60,Garlic 250 g
+2000000000060,Fruit and vegetables,12,80,Green chillies 100 g
+2000000000077,Fruit and vegetables,15,60,Coriander 1 bunch
+2000000000084,Fruit and vegetables,30,60,Carrots 500 g
+2000000000091,Fruit and vegetables,40,40,Cauliflower 1 piece
+2000000000107,Fruit and vegetables,35,50,Lady finger 500 g
+2000000000114,Fruit and vegetables,20,40,Spinach 1 bunch
+2000000000121,Fruit and vegetables,20,80,Lemons 4 pieces
+2000000000138,Fruit and vegetables,40,70,Bananas 6 pieces
+2000000000145,Fruit and vegetables,180,50,Apples Shimla 1 kg
+2000000000152,Fruit and vegetables,110,35,Pomegranate 500 g
+2000000000169,Fruit and vegetables,60,25,Papaya 1 piece
+2000000000176,Fruit and vegetables,40,50,Coconut 1 piece
+2000000000183,Rice and grains,62,90,Sona Masoori Rice 1 kg
+2000000000190,Rice and grains,68,80,Kolam Rice 1 kg
+2000000000206,Rice and grains,130,70,Basmati Rice 1 kg
+2000000000213,Rice and grains,55,50,Idli Rice 1 kg
+2000000000220,Rice and grains,60,40,Jowar 1 kg
+2000000000237,Rice and grains,50,40,Bajra 1 kg
+2000000000244,Rice and grains,65,30,Ragi 1 kg
+2000000000251,Dal and pulses,95,60,Chana Dal 1 kg
+2000000000268,Dal and pulses,140,50,Urad Dal 1 kg
+2000000000275,Dal and pulses,98,50,Masoor Dal 1 kg
+2000000000282,Dal and pulses,150,40,Rajma 1 kg
+2000000000299,Dal and pulses,140,40,Kabuli Chana 1 kg
+2000000000305,Sugar and jaggery,45,150,Sugar 1 kg
+2000000000312,Sugar and jaggery,45,60,Jaggery 500 g
+2000000000329,Eggs and bread,48,80,Eggs 6 pieces
+2000000000336,Eggs and bread,90,60,Eggs 12 pieces
+2000000000343,Eggs and bread,25,60,Pav 6 pieces
+2000000000350,Eggs and bread,45,50,Sliced bread 400 g

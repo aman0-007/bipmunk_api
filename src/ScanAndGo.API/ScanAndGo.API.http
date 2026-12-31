@@ -30,7 +30,7 @@ GET {{ScanAndGo.API_HostAddress}}/api/products?page=1&pageSize=20
 Authorization: Bearer {{Token}}
 
 ### Lookup Product by Barcode
-GET {{ScanAndGo.API_HostAddress}}/api/products/123456789012
+GET {{ScanAndGo.API_HostAddress}}/api/products/8901719134852
 Authorization: Bearer {{Token}}
 
 ### Create Order (Idempotent)

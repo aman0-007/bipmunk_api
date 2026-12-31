@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Barcodes to try bipmunk with</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <style>
+    body { margin: 0 auto; max-width: 70rem; padding: 2rem 1.25rem; background: #fff; color: #231a15; font: 1.0625rem/1.5 system-ui, sans-serif; }
+    h1 { margin: 0; font-size: 1.75rem; }
+    ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 3rem 2rem; margin: 2.5rem 0 0; padding: 0; list-style: none; }
+    li { text-align: center; break-inside: avoid; }
+    svg { display: block; width: 100%; height: 6rem; }
+    small { display: block; color: #6a605a; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <h1>Barcodes to try bipmunk with</h1>
+  <p>Open this page on a computer or print it, then scan with the app. The sample store knows all of these.</p>
+  <ul></ul>
+  <script>
+    const goods = {
+      '8901719134852': 'Parle-G 90 g',
+      '8901058022193': 'Maggi Masala Noodles 70 g',
+      '8901262010016': 'Amul Butter 100 g',
+      '8904043901015': 'Tata Salt 1 kg',
+      '8901725121747': 'Aashirvaad Atta 1 kg',
+      '8904043926223': 'Tata Sampann Toor Dal 500 g',
+      '8901491503020': "Lay's Magic Masala 26.5 g",
+      '7622202272639': 'Cadbury Dairy Milk 21 g',
+      '8901764042911': 'Thums Up 250 ml',
+      '8906017290040': 'Bisleri Water 1 L',
+      '2000000000015': 'Onions 1 kg',
+      '2000000000138': 'Bananas 6 pieces',
+    };
+    const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+    const flip = (bits) => bits.replace(/./g, (bit) => 1 - bit);
+    const R = L.map(flip);
+    const G = R.map((bits) => [...bits].reverse().join(''));
+    const ORDER = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+
+    const bars = (code) => {
+      const [first, ...rest] = [...code].map(Number);
+      const left = rest.slice(0, 6).map((digit, i) => (ORDER[first][i] === 'L' ? L : G)[digit]);
+      const right = rest.slice(6).map((digit) => R[digit]);
+      return `101${left.join('')}01010${right.join('')}101`;
+    };
+
+    document.querySelector('ul').innerHTML = Object.entries(goods)
+      .map(([code, name]) => {
+        const path = [...bars(code)].map((bit, x) => (bit === '1' ? `M${x + 11} 0h1v50h-1z` : '')).join('');
+        return `<li><svg viewBox="0 0 117 50" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="Barcode ${code}"><path d="${path}"/></svg>${name}<small>${code}</small></li>`;
+      })
+      .join('');
+  </script>
+</body>
+</html>

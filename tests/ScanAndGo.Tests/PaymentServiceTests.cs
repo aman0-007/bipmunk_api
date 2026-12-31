@@ -164,7 +164,7 @@ public sealed class PaymentServiceTests
     public async Task ProcessWebhookAsync_InvalidExpiredOrEmptySecret_ThrowsUnauthorized()
     {
         var (sut, repo, _, _, _, now) = CreateSut();
-        var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.succeeded","paymentReference":"pay_abc","amount":20.00,"currency":"USD"}""");
+        var body = Encoding.UTF8.GetBytes("""{"eventType":"payment.succeeded","paymentReference":"pay_abc","amount":20.00,"currency":"INR"}""");
 
         var (ts1, badSig) = Sign(body, now, "wrong_secret_wrong_secret_wrong_secret");
         await Assert.ThrowsAsync<UnauthorizedException>(() => sut.ProcessWebhookAsync(body, ts1, badSig));

@@ -29,11 +29,34 @@ docker compose --profile seed run --rm seeder
 
 **Running more than one API instance:** enable Redis. Without it each instance counts rate limits separately, and a session revoked on one instance can stay usable on another for up to 30 seconds.
 
+The seeder adds an admin, a shopper and 229 products of an Indian grocery store
+([`products.csv`](src/ScanAndGo.Infrastructure/Data/Seed/products.csv)). Packaged goods have the barcode of the real
+pack, so you can scan what is in your kitchen, or [this page of barcodes](https://aman0-007.github.io/bipmunk_api/test-barcodes.html).
+Prices are rough guesses. Products that already exist are left alone.
+
 Optional profiles:
 - `--profile redis` — Redis 7 for distributed cache, session revocation & atomic rate limiting (set `REDIS_CONNECTION_STRING=redis:6379`).
 - `--profile tls` — Caddy 2 automatic HTTPS/Let's Encrypt terminator (set `DOMAIN`, update `ALLOWED_HOSTS` to include `${DOMAIN}`, and set `FRONTEND_ORIGIN`).
-- `--profile proxy` — Unprivileged Nginx reverse proxy (`172.28.0.10`, explicitly trusted via `TRUSTED_PROXY_IP_NGINX`).
+- `--profile proxy` — Unprivileged Nginx reverse proxy (on the `EDGE_NETWORK`, which the API trusts).
 - `--profile frontend` — Attaches sibling [`aman0-007/bipmunk`](https://github.com/aman0-007/bipmunk) repo (`FRONTEND_BUILD_CONTEXT=../bipmunk/website`).
+
+## On a Server
+
+You need a server with Docker, and a name such as `api.example.com` that points at it.
+
+```bash
+git clone https://github.com/aman0-007/bipmunk_api.git && cd bipmunk_api
+sudo ./scripts/setup-vps.sh api.example.com you@example.com
+```
+
+The script writes `.env` with new secrets, starts everything and fills the store. If ports 80 and 443 are free, HTTPS
+comes with it. If another web server uses them, the script says what to add there. The email becomes the admin, with the
+password in `.env`.
+
+- **Payments** use a pretend card (`PAYMENT_ENABLE_DUMMY_SIMULATOR=true`), so nobody is charged. All amounts are in rupees.
+- **Update:** `git pull`, then run the script again without a name or email. It keeps your settings and data.
+- **Backup:** `scripts/backup-postgres.sh`. Keep a copy of `.env` too.
+- **Password reset** needs the `EMAIL_*` settings in `.env`. Run `docker compose up -d` after a change.
 
 ## Local Development & CI Tests
 
@@ -76,3 +99,7 @@ dotnet build src/ScanAndGo.API/ScanAndGo.API.csproj -c Release -warnaserror
 
 [MIT](LICENSE). Free to use, also in products that you sell. The name bipmunk, the logo and the chipmunk are
 [not part of it](https://github.com/aman0-007/bipmunk/blob/main/NOTICE.md).
+
+Barcodes and names of packaged goods in `products.csv` come from [Open Food Facts](https://world.openfoodfacts.org), Open
+Beauty Facts and Open Products Facts, and that file is under the
+[Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/). Brand names belong to their owners.

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Domain.Constants;
+using ScanAndGo.Infrastructure.Data.Seed;
 
 namespace ScanAndGo.Infrastructure.Data;
 
@@ -93,28 +94,16 @@ public sealed class DatabaseSeeder
             }
 
             const string insertProductSql = """
-                INSERT INTO Products (Barcode, Name, Price, StockQuantity)
-                VALUES (@Barcode, @Name, @Price, @StockQuantity)
+                INSERT INTO Products (Barcode, Name, Category, Price, StockQuantity)
+                VALUES (@Barcode, @Name, @Category, @Price, @StockQuantity)
                 ON CONFLICT (StoreId, Barcode) DO NOTHING;
                 """;
 
-            var products = new[]
-            {
-                new { Barcode = "123456789012", Name = "Organic Fuji Apples (1kg)", Price = 4.99m, StockQuantity = 150 },
-                new { Barcode = "987654321098", Name = "Whole Milk 1 Gallon", Price = 3.49m, StockQuantity = 85 },
-                new { Barcode = "456789123456", Name = "Artisan Whole Wheat Bread", Price = 5.99m, StockQuantity = 40 },
-                new { Barcode = "112233445566", Name = "Free-Range Large Eggs (12pk)", Price = 6.49m, StockQuantity = 120 },
-                new { Barcode = "665544332211", Name = "Colombian Roast Coffee Beans", Price = 14.99m, StockQuantity = 60 },
-                new { Barcode = "998877665544", Name = "Sharp Cheddar Cheese Block", Price = 7.25m, StockQuantity = 90 },
-                new { Barcode = "445566778899", Name = "Sparkling Mineral Water (6pk)", Price = 4.50m, StockQuantity = 200 },
-                new { Barcode = "334455667788", Name = "Himalayan Pink Salt", Price = 3.99m, StockQuantity = 45 }
-            };
-
-            await connection.ExecuteAsync(new CommandDefinition(
-                insertProductSql, products, transaction, cancellationToken: cancellationToken));
+            var insertedProducts = await connection.ExecuteAsync(new CommandDefinition(
+                insertProductSql, SampleProducts.Load(), transaction, cancellationToken: cancellationToken));
 
             await transaction.CommitAsync(cancellationToken);
-            _logger.LogInformation("Database seeding completed successfully.");
+            _logger.LogInformation("Database seeding completed successfully. Added {Count} products.", insertedProducts);
         }
         catch (Exception ex)
         {

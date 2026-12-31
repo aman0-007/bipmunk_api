@@ -103,7 +103,7 @@ public sealed class PostgresIntegrationTests
 
         // Payment intent + webhook EventId deduplication
         var intent = await orderRepo.AssignOrGetPaymentReferenceAsync(
-            checkout.Order.Id, userId.Value, isAdmin: false, $"pay_{suffix}", "razorpay", $"order_rzp_{suffix}", "USD");
+            checkout.Order.Id, userId.Value, isAdmin: false, $"pay_{suffix}", "razorpay", $"order_rzp_{suffix}", "INR");
         Assert.NotNull(intent);
         var evtId = $"evt_{suffix}";
         var paid1 = await orderRepo.CompleteOrderPaymentAsync(intent!.PaymentReference, 23.60m, DateTimeOffset.UtcNow, evtId, "razorpay", $"order_rzp_{suffix}");
@@ -236,7 +236,7 @@ public sealed class PostgresIntegrationTests
         // A redelivered amount mismatch is reported again, and the same event succeeds once the amount is right.
         var order = (await orderRepo.ExecuteCheckoutAsync(
             userId, DefaultStore.Id, [new OrderLineItem(productId, 1)], 0m, OrderStatuses.Pending, null, DateTimeOffset.UtcNow)).Order;
-        await orderRepo.AssignOrGetPaymentReferenceAsync(order.Id, userId, false, $"pay_{id}", "razorpay", $"rzp_{id}", "USD");
+        await orderRepo.AssignOrGetPaymentReferenceAsync(order.Id, userId, false, $"pay_{id}", "razorpay", $"rzp_{id}", "INR");
         for (var i = 0; i < 2; i++)
         {
             Assert.True((await orderRepo.CompleteOrderPaymentAsync($"pay_{id}", 1m, DateTimeOffset.UtcNow, $"evt_{id}")).AmountMismatch);
