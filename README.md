@@ -26,7 +26,7 @@ Optional profiles:
 - `--profile redis` — Redis 7 for distributed cache, session revocation & atomic rate limiting (set `REDIS_CONNECTION_STRING=redis:6379`).
 - `--profile tls` — Caddy 2 automatic HTTPS/Let's Encrypt terminator (set `DOMAIN`, update `ALLOWED_HOSTS` to include `${DOMAIN}`, and set `FRONTEND_ORIGIN`).
 - `--profile proxy` — Unprivileged Nginx reverse proxy (`172.28.0.10`, explicitly trusted via `TRUSTED_PROXY_IP_NGINX`).
-- `--profile frontend` — Attaches sibling [`aman0-007/swiftscan`](https://github.com/aman0-007/swiftscan) repo (`FRONTEND_BUILD_CONTEXT=../swiftscan`).
+- `--profile frontend` — Attaches sibling [`aman0-007/swiftscan`](https://github.com/aman0-007/swiftscan) repo (`FRONTEND_BUILD_CONTEXT=../swiftscan/website`).
 
 ## Local Development & CI Tests
 
