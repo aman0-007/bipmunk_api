@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using MimeKit;
 using ScanAndGo.Application.Interfaces;
 using ScanAndGo.Infrastructure.BackgroundJobs;
 using ScanAndGo.Infrastructure.Caching;
@@ -87,6 +88,15 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<EmailOptions>()
+            .Bind(configuration.GetSection(EmailOptions.SectionName))
+            .ValidateDataAnnotations()
+            .Validate(
+                o => !o.IsConfigured || MailboxAddress.TryParse(o.FromAddress, out _),
+                "Email:FromAddress must be an email address when Email:Host is set.")
+            .Validate(o => o.HasValidWebsiteUrl, "Email:WebsiteUrl must start with https:// or http://.")
+            .ValidateOnStart();
+
         services.AddSingleton<IPaymentSettings>(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<PaymentOptions>>().Value;
@@ -100,7 +110,17 @@ public static class DependencyInjection
         services.AddSingleton<IPaymentWebhookVerifier, HmacPaymentWebhookVerifier>();
         services.AddSingleton<IExitPassTokenService, HmacExitPassTokenService>();
         services.AddSingleton<IPricingPolicy, ConfiguredPricingPolicy>();
-        services.AddSingleton<IEmailSender, LoggingEmailSender>();
+        if (string.IsNullOrWhiteSpace(configuration[$"{EmailOptions.SectionName}:{nameof(EmailOptions.Host)}"]))
+        {
+            services.AddSingleton<IEmailSender, LoggingEmailSender>();
+        }
+        else
+        {
+            services.AddSingleton<SmtpEmailSender>();
+            services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());
+            services.AddHostedService(sp => sp.GetRequiredService<SmtpEmailSender>());
+        }
+
         services.AddSingleton<IAppMetrics, ScanAndGoMetrics>();
 
         services.AddScoped<IUserRepository, UserRepository>();

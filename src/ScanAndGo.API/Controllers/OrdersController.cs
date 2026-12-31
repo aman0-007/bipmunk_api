@@ -25,11 +25,13 @@ public sealed class OrdersController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = Roles.Shopper)]
     [EnableRateLimiting("checkout")]
     [ProducesResponseType<OrderResponseDto>(StatusCodes.Status201Created)]
     [ProducesResponseType<OrderResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]

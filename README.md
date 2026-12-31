@@ -5,7 +5,8 @@ Clean Architecture backend API (.NET 10, Dapper, PostgreSQL, Redis) for the Scan
 ## Key Features
 - **Auth & Sessions**: JWT (short-lived, `TokenVersion`-revoked), opaque rotating **refresh tokens** with family reuse detection, `logout` / `logout-all`, **forgot/reset password**, **change password**, and per-account **lockout** (`423 Locked`).
 - **Checkout & Payments**: Atomic `FOR UPDATE` checkout, `UNNEST` batching, configurable tax, `Idempotency-Key`, **Stripe/Razorpay-style dummy gateway** (`DummyPaymentGatewayClient`), HMAC-SHA256 webhooks with `EventId` deduplication, gated simulator (`/api/v1/payments/dummy/simulate`), and Admin **refunds** with optional stock restoration.
-- **Roles**: `Shopper`, `Staff` (may verify exit passes) and `Admin`. An admin promotes a registered user with `PUT /api/v1/admin/users/role`.
+- **Password Reset Emails**: Sent over SMTP in the background, with a link to the website and a code for the app. Set the `EMAIL_*` values and `WEBSITE_URL` in `.env`.
+- **Roles**: `Shopper` (the only role that can place orders), `Staff` (may verify exit passes) and `Admin`. An admin promotes a registered user with `PUT /api/v1/admin/users/role`.
 - **Data Retention**: `DataRetentionService` deletes long-expired tokens and old webhook event IDs hourly (`DataRetention` settings). Orders and audit logs are kept.
 - **Abandoned-Order Expiry**: Background worker (`ExpiredOrderCleanupService`) using `FOR UPDATE SKIP LOCKED` to cancel unpaid `Pending` orders and restore stock safely across replicas.
 - **Scan & Go Ops**: Single-use signed Exit QR passes, product search/category/store filtering, soft delete, multi-store `Stores` schema with per-store barcodes, immutable `AuditLogs`, GDPR account anonymization (`DELETE /api/v1/users/me`).

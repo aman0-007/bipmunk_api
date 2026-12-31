@@ -144,6 +144,14 @@ services:
       Payment__EnableDummySimulator: ${PAYMENT_ENABLE_DUMMY_SIMULATOR:-false}
       ExitPass__Secret: ${EXIT_PASS_SECRET:?EXIT_PASS_SECRET must be set to at least 32 characters in .env}
       ExitPass__ExpiryMinutes: ${EXIT_PASS_EXPIRY_MINUTES:-30}
+      Email__Host: ${EMAIL_HOST:-}
+      Email__Port: ${EMAIL_PORT:-587}
+      Email__UseTls: ${EMAIL_USE_TLS:-true}
+      Email__Username: ${EMAIL_USERNAME:-}
+      Email__Password: ${EMAIL_PASSWORD:-}
+      Email__FromAddress: ${EMAIL_FROM_ADDRESS:-}
+      Email__FromName: ${EMAIL_FROM_NAME:-bipmunk}
+      Email__WebsiteUrl: ${WEBSITE_URL:-}
       OrderExpiry__Enabled: ${ORDER_EXPIRY_ENABLED:-true}
       OrderExpiry__ExpiryMinutes: ${ORDER_EXPIRY_MINUTES:-15}
       OrderExpiry__SweepIntervalSeconds: ${ORDER_EXPIRY_SWEEP_SECONDS:-60}

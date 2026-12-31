@@ -5,7 +5,7 @@ using ScanAndGo.Application.Interfaces;
 namespace ScanAndGo.Infrastructure.Notifications;
 
 /// <summary>
-/// Dummy email sender for local/dev workflows. Replace with SMTP / SendGrid / SES in production.
+/// Used while Email:Host is empty: writes the reset code to the log in Development and sends nothing.
 /// Never logs raw reset tokens outside Development.
 /// </summary>
 public sealed class LoggingEmailSender : IEmailSender
@@ -33,9 +33,7 @@ public sealed class LoggingEmailSender : IEmailSender
         }
         else
         {
-            _logger.LogInformation(
-                "Password reset email queued for delivery (expires {ExpiresAt:O}). Configure a real IEmailSender provider for production delivery.",
-                expiresAtUtc);
+            _logger.LogWarning("A password reset was requested, but no email was sent because Email:Host is not set.");
         }
 
         return Task.CompletedTask;
