@@ -28,6 +28,62 @@ public sealed class ProductPicture
     /// <summary>The colour of the pack and of its label, by a word in the name. The first match wins.</summary>
     private static readonly (string Word, Rgb Pack, Rgb Label)[] Colours =
     [
+        ("ariel", Green, White),
+        ("henko", Blue, Orange),
+        ("genteel", Pink, White),
+        ("ezee", Purple, White),
+        ("safewash", Blue, White),
+        ("comfort", Sky, Blue),
+        ("softouch", Pink, Purple),
+        ("vanish", Pink, Yellow),
+        ("revive", Sky, Orange),
+        ("sunlight", Yellow, Green),
+        ("giffy", Leaf, Yellow),
+        ("scotch-brite", Green, Yellow),
+        ("domex", Blue, Green),
+        ("good knight", Red, White),
+        ("all out", Orange, Blue),
+        ("mortein", Red, Yellow),
+        ("hit", Red, Dark),
+        ("godrej aer", Purple, Pink),
+        ("cycle", Yellow, Red),
+        ("hari darshan", Brown, Yellow),
+        ("cherry blossom", Red, Dark),
+        ("eveready", Red, White),
+        ("tissue", White, Sky),
+        ("lux", Pink, White),
+        ("hamam", Green, White),
+        ("cinthol lime", Leaf, Yellow),
+        ("cinthol", Red, White),
+        ("godrej no.1", Leaf, White),
+        ("medimix", Green, Orange),
+        ("himalaya baby", White, Pink),
+        ("himalaya neem", Leaf, Orange),
+        ("himalaya antiseptic", White, Green),
+        ("lifebuoy", Red, White),
+        ("clinic plus", Blue, White),
+        ("sunsilk", Dark, Pink),
+        ("head and shoulders", White, Blue),
+        ("meera", Leaf, Brown),
+        ("closeup", Red, White),
+        ("pepsodent", White, Blue),
+        ("dabur red", Red, Yellow),
+        ("vicco", Yellow, Brown),
+        ("listerine", Teal, White),
+        ("gillette", Blue, White),
+        ("vaseline", Blue, White),
+        ("glow and lovely", Pink, White),
+        ("navratna", Red, Yellow),
+        ("dabur vatika", Green, White),
+        ("nihar", Teal, White),
+        ("johnson's baby", White, Pink),
+        ("godrej nupur", Green, Orange),
+        ("savlon", Yellow, Blue),
+        ("nua", Pink, Purple),
+        ("apsara", Dark, Yellow),
+        ("camlin", Orange, White),
+        ("jk easy", White, Green),
+        ("fevikwik", Red, Yellow),
         ("diet coke", Rgb.Hex(0xC9CDD1), Red),
         ("coca", Red, White),
         ("thums", Blue, Red),
@@ -263,13 +319,14 @@ public sealed class ProductPicture
             : HasWord("frooti|appy|smoodh|coconut") ? Carton
             : Drink,
         "water and soda" => Drink,
-        "stationery" => HasWord("book") ? Book : Bottle,
-        _ => HasWord("battery") ? Battery
+        "stationery" => HasWord("book") ? Book : HasWord("pen|scale|paper") ? Box : Bottle,
+        _ => HasWord("batter") ? Battery
             : HasWord("hand ?wash") ? Pump
+            : HasWord("dishwash gel|body lotion|mouthwash|conditioner|remover|spray|foam|baby powder") ? Bottle
             : HasWord("toothpaste|gel|lip balm|face wash|repair") ? Tube
-            : HasWord("vaporub|buds|cream") ? Jar
-            : HasWord("soap|freshener|eno") ? Box
-            : HasWord("vim bar|bar ") ? Roll
+            : HasWord("vaporub|buds|cream|jelly|polish") ? Jar
+            : HasWord("soap|beauty bar|freshener|eno|refill|card|agarbatti|dhoop|razor|henna|tissue") ? Box
+            : HasWord("vim bar|bar |dishwash bar") ? Roll
             : HasWord("oil|shampoo|liquid|talc|cleaner|harpic|lizol") ? Bottle
             : HasWord("juice|water|soda|drink") ? Drink
             : HasWord("jam|honey|pickle|chutney") ? Jar

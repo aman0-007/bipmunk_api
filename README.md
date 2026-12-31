@@ -87,7 +87,7 @@ docker compose --profile seed run --rm seeder    # fills the store
 
 It runs on `http://localhost:5110`. Open <http://localhost:5110/health/ready>: it says `Healthy`.
 
-The store now has an admin, a shopper and 229 products of an Indian grocery store. See the accounts with
+The store now has an admin, a shopper and 311 products of an Indian grocery store. See the accounts with
 `grep SEED_ .env`. Packaged goods have the barcode of the real pack, so scan what is in your kitchen, or
 [this page of barcodes](https://aman0-007.github.io/bipmunk_api/test-barcodes.html).
 

@@ -178,6 +178,45 @@ barcode,category,price,stock,name
 8901571010790,Personal care,10,150,Eno Fruit Salt 5 g
 4987176191205,Personal care,99,60,Vicks VapoRub 25 ml
 8901012155080,Personal care,50,50,Johnson's Buds 75
+8901030539749,Personal care,40,120,Lux Soap 100 g
+8901030795589,Personal care,60,90,Dove Beauty Bar 100 g
+8901030907449,Personal care,42,90,Hamam Neem Soap 100 g
+8901023000034,Personal care,45,90,Cinthol Original Soap 100 g
+8901023003622,Personal care,32,90,Cinthol Lime Soap 75 g
+8901023007477,Personal care,30,100,Godrej No.1 Lime and Aloe Vera Soap 100 g
+8901396389712,Personal care,35,100,Dettol Lime Soap 75 g
+8901399105166,Personal care,190,40,Santoor Sandal Soap 4 x 150 g
+8904018302878,Personal care,190,40,Medimix Soap 4 x 125 g
+8906014764827,Personal care,175,30,Bajaj Almond Drops Soap 5 x 125 g
+8901138836955,Personal care,55,50,Himalaya Baby Soap
+8901138714628,Personal care,40,70,Himalaya Neem and Turmeric Soap
+8901030813252,Personal care,70,60,Lifebuoy Hand Wash
+8901030937163,Personal care,50,80,Clinic Plus Shampoo 80 ml
+8909106023789,Personal care,130,40,Sunsilk Black Shine Shampoo
+8901030996153,Personal care,170,40,Dove Shampoo 180 ml
+4902430345927,Personal care,175,40,Head and Shoulders Shampoo
+8902979029025,Personal care,2,300,Meera Shampoo Sachet 5.5 ml
+8901030896361,Personal care,170,40,Closeup Toothpaste 2 x 150 g
+8901030970368,Personal care,140,40,Pepsodent Toothpaste 300 g
+8901207027253,Personal care,62,80,Dabur Red Toothpaste 100 g
+8901288012001,Personal care,135,40,Vicco Vajradanti Toothpaste 200 g
+8901314543653,Personal care,260,30,Colgate MaxFresh Toothpaste 450 g
+8901012132050,Personal care,150,35,Listerine Mouthwash 250 ml
+4987176280558,Personal care,20,120,Gillette Guard Razor
+4987176177674,Personal care,199,25,Gillette Shaving Foam 196 g
+8901030916267,Personal care,25,100,Vaseline Jelly 20 g
+8901030912344,Personal care,105,50,Vaseline Body Lotion 100 ml
+8901288230306,Personal care,110,40,Vicco Turmeric Cream 30 g
+8901030732447,Personal care,60,70,Glow and Lovely Face Cream
+8901138509026,Personal care,45,60,Himalaya Antiseptic Cream 20 g
+8901138513627,Personal care,20,100,Himalaya Neem Face Wash 15 ml
+8901248104906,Personal care,75,50,Navratna Hair Oil 90 ml
+8901207038457,Personal care,210,30,Dabur Vatika Hair Oil 405 ml
+8901088210577,Personal care,65,50,Nihar Naturals Hair Oil 175 ml
+8901012116562,Personal care,110,40,Johnson's Baby Powder 100 g
+8901023018602,Personal care,55,50,Godrej Nupur Henna 75 g
+8911725073106,Personal care,199,30,Savlon Antiseptic Liquid 500 ml
+8906120040365,Personal care,399,20,Nua Sanitary Pads
 8909106026346,Home care,75,80,Surf Excel Easy Wash 500 g
 8901030898440,Home care,10,150,Surf Excel 75 g
 8901030997723,Home care,70,70,Wheel Detergent Powder
@@ -190,9 +229,52 @@ barcode,category,price,stock,name
 8901207042447,Home care,55,60,Odonil Air Freshener
 8901523111407,Home care,65,35,Sabena Dishwash Powder 900 g
 8901691000824,Home care,20,120,Eveready AAA Battery
+8901030968266,Home care,20,200,Rin Detergent Bar 145 g
+8901030641640,Home care,40,120,Wheel Detergent Powder 500 g
+8909106040670,Home care,35,150,Surf Excel Detergent Bar 250 g
+8909106057449,Home care,150,60,Surf Excel Quick Wash 1 kg
+8909106051096,Home care,230,30,Surf Excel Matic Top Load Liquid 1 L
+8909106051102,Home care,250,30,Surf Excel Matic Front Load Liquid 1 L
+4987176069696,Home care,230,40,Ariel Perfect Wash Powder 1 kg
+8902102128076,Home care,120,35,Henko Stain Care Powder
+8901023009228,Home care,120,30,Genteel Liquid Detergent 500 g
+8901023005787,Home care,10,120,Ezee Liquid Detergent 20 g
+8901399001833,Home care,210,30,Safewash Liquid Detergent 1 L
+8901030930942,Home care,60,60,Comfort Fabric Conditioner 210 ml
+8901399333125,Home care,60,40,Softouch Fabric Conditioner
+8901396040705,Home care,140,25,Vanish Stain Remover 400 ml
+8901088702522,Home care,75,40,Revive Fabric Stiffener 400 g
+8909106000285,Home care,30,150,Vim Dishwash Bar
+8909106017993,Home care,55,90,Vim Dishwash Gel 250 ml
+8901030888847,Home care,99,30,Sunlight Liquid 800 ml
+8901399190810,Home care,170,25,Giffy Dishwash Gel 900 ml
+8901361405287,Home care,30,120,Scotch-Brite Scrub Sponge
+8901361404921,Home care,45,100,Scotch-Brite Steel Scrub and Pad
+8901396112006,Home care,115,50,Lizol Floor Cleaner 500 ml
+8909106020504,Home care,110,40,Vim Ultra Pro Floor Cleaner
+8901396151005,Home care,99,60,Harpic Toilet Cleaner 500 ml
+8901030650888,Home care,150,35,Domex Toilet Cleaner 1 L
+8901396154914,Home care,30,60,Harpic Drain Xpert Powder 50 g
+8901396389873,Home care,199,30,Dettol Disinfectant Liquid 550 ml
+8901023026508,Home care,80,70,Good Knight Refill
+8901023011276,Home care,10,150,Good Knight Fast Card
+8906006434806,Home care,75,60,All Out Refill
+8901396513605,Home care,120,40,Mortein Insect Killer Spray 200 ml
+8901157025071,Home care,115,40,Hit Spray 200 ml
+8901157045093,Home care,150,30,Godrej Aer Room Spray 220 ml
+8901751003109,Home care,55,80,Cycle Agarbatti
+8901684621760,Home care,40,60,Hari Darshan Dhoop Sticks
+8901396053002,Home care,60,40,Cherry Blossom Shoe Polish 40 g
+8901691010717,Home care,60,60,Eveready AAA Batteries
+8906044150461,Home care,60,60,Tissue Paper
 8901860630241,Stationery,10,100,Fevicol 20 g
 8902519001993,Stationery,45,120,Classmate Exercise Book 140 pages
 8902442223295,Stationery,50,100,Navneet Long Book
+8903183302140,Stationery,50,60,Classmate Ball Pens
+8901324014273,Stationery,60,80,Apsara Absolute Pencils
+8901425022504,Stationery,15,80,Camlin Scale 30 cm
+8902310100055,Stationery,320,25,JK Easy Copier A4 Paper
+8901860010302,Stationery,10,120,Fevikwik Gel
 2000000000015,Fruit and vegetables,35,120,Onions 1 kg
 2000000000022,Fruit and vegetables,30,120,Potatoes 1 kg
 2000000000039,Fruit and vegetables,40,90,Tomatoes 1 kg
