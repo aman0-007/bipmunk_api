@@ -65,3 +65,7 @@ dotnet build src/ScanAndGo.API/ScanAndGo.API.csproj -c Release -warnaserror
 )
 ```
 
+
+## Licence
+
+[MIT](LICENSE). Free to use, also in products that you sell.
